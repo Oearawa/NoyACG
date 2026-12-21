@@ -304,16 +304,16 @@ export default function phase14lTest() {
     });
 
     it('appUpdateCheckerSemverAnd404', 0, () => {
-      expect(APP_VERSION_NAME).assertEqual('1.0.1');
-      expect(APP_VERSION_CODE).assertEqual(1000001);
+      expect(APP_VERSION_NAME).assertEqual('1.0.2');
+      expect(APP_VERSION_CODE).assertEqual(1000002);
       expect(GITHUB_REPO_URL).assertEqual('https://github.com/Oearawa/NoyACG');
       expect(GITHUB_RELEASES_URL).assertEqual('https://github.com/Oearawa/NoyACG/releases');
       expect(GITHUB_LATEST_RELEASE_API)
         .assertEqual('https://api.github.com/repos/Oearawa/NoyACG/releases/latest');
 
-      expect(stripVersionPrefix('v1.0.1-beta.1')).assertEqual('1.0.1');
-      expect(compareSemver('1.0.0', 'v1.0.1')).assertEqual(-1);
-      expect(compareSemver(APP_VERSION_NAME, 'v1.0.1')).assertEqual(0);
+      expect(stripVersionPrefix('v1.0.2-beta.1')).assertEqual('1.0.2');
+      expect(compareSemver('1.0.0', 'v1.0.2')).assertEqual(-1);
+      expect(compareSemver(APP_VERSION_NAME, 'v1.0.2')).assertEqual(0);
       expect(compareSemver('1.2.0', '1.10.0')).assertEqual(-1);
       expect(compareSemver('2.0.0', '1.9.9')).assertEqual(1);
 
@@ -325,18 +325,18 @@ export default function phase14lTest() {
       expect(serverErr.status).assertEqual('error');
       expect(serverErr.hasUpdate).assertFalse();
 
-      const currentReleaseJson = '{"tag_name":"v1.0.1","name":"NoyAcg v1.0.1","body":"Current release","html_url":"https://github.com/Oearawa/NoyACG/releases/tag/v1.0.1"}';
+      const currentReleaseJson = '{"tag_name":"v1.0.2","name":"NoyAcg v1.0.2","body":"Current release","html_url":"https://github.com/Oearawa/NoyACG/releases/tag/v1.0.2"}';
       const alreadyCurrent = evaluateReleaseUpdate(APP_VERSION_NAME, 200, currentReleaseJson);
       expect(alreadyCurrent.status).assertEqual('up_to_date');
       expect(alreadyCurrent.hasUpdate).assertFalse();
 
-      const newReleaseJson = '{"tag_name":"v1.0.2","name":"v1.0.2","body":"Bug fixes","html_url":"https://github.com/Oearawa/NoyACG/releases/tag/v1.0.2"}';
+      const newReleaseJson = '{"tag_name":"v1.0.3","name":"v1.0.3","body":"Bug fixes","html_url":"https://github.com/Oearawa/NoyACG/releases/tag/v1.0.3"}';
       const hasNew = evaluateReleaseUpdate(APP_VERSION_NAME, 200, newReleaseJson);
       expect(hasNew.status).assertEqual('update_available');
       expect(hasNew.hasUpdate).assertTrue();
       expect(hasNew.release !== null).assertTrue();
-      expect(hasNew.release?.version).assertEqual('1.0.2');
-      expect(hasNew.release?.htmlUrl).assertEqual('https://github.com/Oearawa/NoyACG/releases/tag/v1.0.2');
+      expect(hasNew.release?.version).assertEqual('1.0.3');
+      expect(hasNew.release?.htmlUrl).assertEqual('https://github.com/Oearawa/NoyACG/releases/tag/v1.0.3');
     });
   });
 }

@@ -16,6 +16,8 @@ import { common } from '@kit.AbilityKit';
  */
 import { ComicDetailViewModel, DetailState } from '../viewmodel/ComicDetailViewModel';
 import { ComicDetail as ComicDetailModel } from '../model/ComicDetail';
+import { FavoriteClass } from '../model/FavoriteClass';
+import { FAVORITE_CLASS_DEFAULT } from '../source/NoyAcgProtocol';
 import { ComicReaderParam } from '../model/ReaderParam';
 import { BookRecommend } from '../model/BookRecommend';
 import { ViewportState } from '../utils/ViewportState';
@@ -80,6 +82,8 @@ export struct ComicDetail {
   @Local private pressedRecBid: string = '';
   /** 分享弹窗显隐 */
   @Local showShareDialog: boolean = false;
+  /** 收藏分类选择器 Sheet 显隐（Phase 16A） */
+  @Local showFavClassSheet: boolean = false;
   @Local private theme: ThemeManager = ThemeManager.getInstance();
   private readonly pillMaterial: uiMaterial.Material | undefined = buildPillImmersiveMaterial();
   private readonly panelMaterial: uiMaterial.Material | undefined = buildPanelImmersiveMaterial();
@@ -164,6 +168,11 @@ export struct ComicDetail {
       }
       .width('100%')
       .height('100%')
+      .bindSheet(this.showFavClassSheet!!, this.FavoriteClassPickerSheet(), {
+        height: SheetSize.MEDIUM,
+        showClose: true,
+        title: { title: this.lm.getString($r('app.string.detail_pick_fav_class'), '选择收藏分类') }
+      })
     }
     .hideTitleBar(true)
     .withTheme({ enableThemeColorMode: true })
@@ -542,6 +551,9 @@ export struct ComicDetail {
         inCard: true,
         onOpenReader: (param: ComicReaderParam | null): void => {
           this.openReader(param);
+        },
+        onOpenClassPicker: (): void => {
+          this.openFavoriteClassPicker();
         }
       })
       Divider()
@@ -738,6 +750,79 @@ export struct ComicDetail {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+  }
+
+  /** 打开收藏分类选择器（长按星标或点击「选择分类」） */
+  private openFavoriteClassPicker(): void {
+    this.showFavClassSheet = true;
+    void this.vm.loadFavoriteClasses();
+  }
+
+  private handleSelectFavoriteClass(classId: string): void {
+    this.showFavClassSheet = false;
+    this.vm.saveFavoriteToClass(classId).then((ok: boolean) => {
+      if (ok) {
+        this.showToast(this.lm.getString($r('app.string.detail_fav_class_saved'), '已更新收藏分类'));
+      } else if (this.vm.favoriteNotice !== '') {
+        this.showToast(this.vm.favoriteNotice);
+      }
+    });
+  }
+
+  @Builder
+  FavoriteClassPickerSheet() {
+    Column({ space: 8 }) {
+      List({ space: 8 }) {
+        ListItem() {
+          Row() {
+            Text($r('app.string.shelf_class_default'))
+              .fontSize(15)
+              .fontColor(ThemeColors.TEXT_STRONG)
+              .layoutWeight(1)
+            if (this.vm.currentFavoriteClassId === FAVORITE_CLASS_DEFAULT) {
+              SymbolGlyph($r('sys.symbol.checkmark'))
+                .fontSize(16)
+                .fontColor([ThemeColors.PRIMARY])
+            }
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .borderRadius(12)
+          .backgroundColor(ThemeColors.CARD)
+          .onClick(() => {
+            this.handleSelectFavoriteClass(FAVORITE_CLASS_DEFAULT);
+          })
+        }
+
+        ForEach(this.vm.favoriteClasses, (cls: FavoriteClass) => {
+          ListItem() {
+            Row() {
+              Text(cls.name)
+                .fontSize(15)
+                .fontColor(ThemeColors.TEXT_STRONG)
+                .layoutWeight(1)
+              if (this.vm.currentFavoriteClassId === cls.id) {
+                SymbolGlyph($r('sys.symbol.checkmark'))
+                  .fontSize(16)
+                  .fontColor([ThemeColors.PRIMARY])
+              }
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+            .borderRadius(12)
+            .backgroundColor(ThemeColors.CARD)
+            .onClick(() => {
+              this.handleSelectFavoriteClass(cls.id);
+            })
+          }
+        }, (cls: FavoriteClass) => cls.id)
+      }
+      .width('100%')
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 20 })
   }
 
   /** 统一跳转阅读器：参数由 VM 生成，页面不自行拼装章节标识 */

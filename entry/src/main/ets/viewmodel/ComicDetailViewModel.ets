@@ -14,11 +14,11 @@
  * 6. 章节选择返回 `ComicReaderParam`，同时携带 bookId + chapterId，并带上该章节自己的起始页。
  *
  * I-000002（收藏写入与状态同步）：
- * - 星标 = 账号收藏态，服务端为准：详情响应 `F`（favorited）已知时用它初始化，
- *   页面重新可见时再以 /api/v4/favorites/get 校准（不依赖本地乐观缓存）；
- * - toggle 写路径 POST /api/v4/favorites/toggle 表单 { bid }（契约证据 PHASE14J2_REPORT.md §3）；
- * - 防抖：toggle 在途忽略第二次点击；失败回滚：优先 /get 重取校准，重取失败回滚到操作前状态；
- * - 本地收藏库仅作镜像同步（尽力而为），镜像失败不阻断、不谎报远端结果。
+ * - 星标 = 账号收藏态，完全以服务端为准（已移除本地收藏读取与镜像写入）：
+ *   未登录时固定为 false，点击收藏仅触发登录提示/引导，不写入本地数据库；
+ * - 详情响应 `F`（favorited）已知时用它初始化；`POST /api/v4/favorites/toggle` 返回 ok 后直接采信目标态，
+ *   重入校准优先使用 `GET /api/v4/book/{id}` 的权威 `favorited`，绝不因第 1 页未命中而误置为 false；
+ * - 防抖：toggle 在途忽略第二次点击；失败回滚到操作前状态。
  */
 import { ComicDetail, BOOK_MODE_SINGLE } from '../model/ComicDetail';
 import { Chapter } from '../model/Chapter';
@@ -32,7 +32,9 @@ import { BasicDataSource } from '../utils/BasicDataSource';
 import { IComicSource } from '../source/IComicSource';
 import { noyAcgSource } from '../source/NoyAcgSource';
 import { AccountFavoritePort } from '../source/AccountFavoritePort';
-import { FAVORITE_CLASS_ALL } from '../source/NoyAcgProtocol';
+import { CloudReadingGetResult, FAVORITE_CLASS_ALL, FAVORITE_CLASS_DEFAULT } from '../source/NoyAcgProtocol';
+import { ReadingSyncRepository, shouldPreferCloudProgress } from '../api/ReadingSyncRepository';
+import { FavoriteClass } from '../model/FavoriteClass';
 import { PageInfo } from '../model/PageInfo';
 import { Comic } from '../model/Comic';
 import { HttpError } from '../api/HttpManager';
@@ -42,6 +44,7 @@ import { ComicMetaCache, HistoryMetadata } from '../utils/ComicMetaCache';
 import { DownloadControlPort, NoopDownloadControl } from '../download/DownloadPorts';
 import { DownloadFactory, DownloadServices } from '../download/DownloadFactory';
 import { AuthManager } from '../utils/AuthManager';
+import { LocalizationManager } from '../utils/LocalizationManager';
 import { Logger } from '../utils/Logger';
 import { RatingSyncState } from '../utils/RatingSync';
 
@@ -85,6 +88,12 @@ export class ComicDetailViewModel {
   @Trace isFavoritePending: boolean = false;
   /** 收藏操作反馈（成功/失败/需要登录提示，UI 顶部 banner 展示） */
   @Trace favoriteNotice: string = '';
+  /** 用户自定义收藏分类列表（Phase 16A，供详情页长按/菜单分类选择） */
+  @Trace favoriteClasses: FavoriteClass[] = [];
+  /** 收藏分类加载中 */
+  @Trace favoriteClassesLoading: boolean = false;
+  /** 当前漫画所在收藏分类（'default' 或自定义 UUID；'' 表示未知） */
+  @Trace currentFavoriteClassId: string = '';
   /** 简介是否展开 */
   @Trace isDescriptionExpanded: boolean = false;
   /** 当前选中的章节 id（用于 UI 高亮） */
@@ -106,6 +115,8 @@ export class ComicDetailViewModel {
   @Trace historyChapterId: string = '';
   @Trace historyChapterTitle: string = '';
   @Trace historyPageIndex: number = 0;
+  /** Phase 16B：云端阅读进度合并提示 */
+  @Trace cloudSyncNotice: string = '';
 
   /** Phase 14-I：评论分页状态（官方置顶评论在 detail.comments 里单独展示，不入此列表） */
   @Trace comments: BookComment[] = [];
@@ -143,11 +154,18 @@ export class ComicDetailViewModel {
   private downloadControl: DownloadControlPort;
   /** 账号收藏端口（I-000002：toggle 写 + /get 校准；测试可注入桩） */
   private accountFav: AccountFavoritePort;
+  /** 云端阅读进度同步仓储（Phase 16B；测试可注入桩） */
+  private readingSync: ReadingSyncRepository;
+  /** 登录态判定函数（测试可注入） */
+  private isAuthenticatedFn: () => boolean;
+  /** 本地最近一次历史记录时间戳（秒或毫秒，用于云端合并比较） */
+  private historyUpdateTime: number = 0;
   /** /get 校准在途（防重复并行校准） */
   private favoriteSyncing: boolean = false;
 
   constructor(source?: IComicSource, local?: ReadingStorePort,
-    downloadControl?: DownloadControlPort, accountFav?: AccountFavoritePort) {
+    downloadControl?: DownloadControlPort, accountFav?: AccountFavoritePort,
+    readingSync?: ReadingSyncRepository, isAuthenticatedFn?: () => boolean) {
     this.source = source ?? noyAcgSource;
     this.local = local ?? DatabaseManager.getInstance();
     const services: DownloadServices | undefined = DownloadFactory.get();
@@ -155,6 +173,8 @@ export class ComicDetailViewModel {
       ? new NoopDownloadControl() : services.manager);
     // 默认实现为 NoyAcgSource（implements AccountFavoritePort：/get + /toggle 同源）
     this.accountFav = accountFav ?? noyAcgSource;
+    this.readingSync = readingSync ?? new ReadingSyncRepository();
+    this.isAuthenticatedFn = isAuthenticatedFn ?? ((): boolean => AuthManager.getInstance().isAuthenticated);
   }
 
   /**
@@ -293,6 +313,13 @@ export class ComicDetailViewModel {
     this.errorMessage = '';
     this.errorKind = DetailErrorKind.NONE;
     this.needsLogin = false;
+    this.cloudSyncNotice = '';
+    this.currentFavoriteClassId = '';
+
+    // Phase 16B：已登录时与详情接口并行拉取云端阅读进度（失败静默降级为 null）
+    const cloudProgressPromise: Promise<CloudReadingGetResult | null> = this.isAuthenticatedFn()
+      ? this.safeFetchCloudReading(comicId)
+      : Promise.resolve<CloudReadingGetResult | null>(null);
 
     try {
       const detail: ComicDetail = await this.source.getComicDetail(comicId);
@@ -300,9 +327,9 @@ export class ComicDetailViewModel {
         Logger.debug(TAG, `废弃过期详情响应 gen=${gen}, id=${comicId}`);
         return;
       }
-      // 本地查询各自容错：失败不阻断详情展示，也不伪装成网络成功/失败
-      const favorite: boolean = await this.safeIsFavorite(comicId);
+      // 本地历史查询容错：失败不阻断详情展示，也不伪装成网络成功/失败
       const histories: HistoryRecord[] = await this.safeHistories(comicId);
+      const cloudResult: CloudReadingGetResult | null = await cloudProgressPromise;
       if (this.disposed || gen !== this.generation) {
         return;
       }
@@ -318,24 +345,30 @@ export class ComicDetailViewModel {
       }
       this.isOfflineFallback = false;
       await this.refreshOfflineChapterIds(detail.id);
-      // I-000002：星标以服务端为准——详情响应 F（favorited）已知时用它初始化；
-      // 未知（null）回退本地镜像，再异步用 /get 校准（不依赖本地乐观缓存）
-      const serverFav: boolean | null = detail.favorited;
-      this.isFavorite = serverFav === null ? favorite : serverFav;
-      if (serverFav === null) {
-        this.syncAccountFavorite(detail.id, favorite).then((synced: boolean): void => {
-          if (!this.disposed && gen === this.generation) {
-            this.isFavorite = synced;
-          }
-        }).catch((e: Error): void => {
-          Logger.warn(TAG, `收藏校准失败（降级默认值）: ${e.message}`);
-        });
+      // 收藏态完全以服务端账号收藏为准；未登录固定为 false
+      if (!this.isAuthenticatedFn()) {
+        this.isFavorite = false;
+        this.currentFavoriteClassId = '';
       } else {
-        this.mirrorLocalFavorite(detail.id, detail.title, detail.cover, serverFav);
+        const serverFav: boolean | null = detail.favorited;
+        this.isFavorite = serverFav === null ? false : serverFav;
+        if (serverFav === null) {
+          this.syncAccountFavorite(detail.id, false).then((synced: boolean): void => {
+            if (!this.disposed && gen === this.generation && synced) {
+              this.isFavorite = true;
+              this.refreshCurrentFavoriteClassId(detail.id, true);
+            }
+          }).catch((e: Error): void => {
+            Logger.warn(TAG, `收藏校准失败（保留当前值）: ${e.message}`);
+          });
+        } else {
+          this.refreshCurrentFavoriteClassId(detail.id, serverFav);
+        }
       }
       this.isDescriptionExpanded = false;
       this.selectedChapterId = '';
       this.applyHistories(histories);
+      this.mergeCloudReadingProgress(detail, cloudResult);
       this.rebuildChapterRows();
       this.loadedComicId = comicId;
       // 无章节且不是明确单本 → EMPTY（不编造章节，也不把缺失字段当成功）
@@ -525,13 +558,22 @@ export class ComicDetailViewModel {
 
   /**
    * 切换账号收藏（I-000002 写路径）。
+   * - 未登录直接提示登录，不修改收藏态、不写本地数据库；
    * - 防抖：toggle 在途时忽略重复点击；
-   * - 乐观更新 UI；失败回滚（优先 /get 重取校准，重取失败回滚到操作前状态）；
-   * - 本地收藏库仅作镜像同步（尽力而为），镜像失败不阻断、不谎报远端结果。
+   * - 成功直接采信切换后的目标态（避免仅查第 1 页导致 >20 本收藏误判）；
+   * - 失败直接回滚到操作前状态。
    */
   async toggleFavorite(): Promise<void> {
     const detail: ComicDetail | null = this.detail;
     if (detail === null || detail.id === '') {
+      return;
+    }
+    const lm: LocalizationManager = LocalizationManager.getInstance();
+    if (!this.isAuthenticatedFn()) {
+      this.favoriteNotice = lm.getString(
+        $r('app.string.detail_fav_login_required'),
+        '登录已失效，请重新登录'
+      );
       return;
     }
     if (this.isFavoritePending) {
@@ -544,31 +586,18 @@ export class ComicDetailViewModel {
     this.isFavorite = optimistic; // 乐观更新
     try {
       await this.accountFav.toggleFavorite(detail.id);
-      // 成功：以 /get 校准最终态（不信任乐观值）
-      const synced: boolean = await this.syncAccountFavorite(detail.id, previous);
       if (!this.disposed) {
-        this.isFavorite = synced;
-        this.mirrorLocalFavorite(detail.id, detail.title, detail.cover, synced);
-        this.favoriteNotice = synced === optimistic
-          ? '已同步收藏' : '收藏状态已按服务端校准';
+        this.isFavorite = optimistic;
+        detail.favorited = optimistic;
+        this.refreshCurrentFavoriteClassId(detail.id, optimistic);
+        this.favoriteNotice = '已同步收藏';
       }
     } catch (e) {
-      // 失败回滚：优先 /get 重取；重取失败回滚到操作前状态
       const authFailed: boolean = e instanceof AuthRequiredError;
-      let restored: boolean = previous;
-      try {
-        restored = await this.syncAccountFavorite(detail.id, previous);
-      } catch (syncErr) {
-        if (this.disposed) {
-          return;
-        }
-        this.isFavorite = previous; // 明确回滚
-        Logger.warn(TAG, `收藏回滚重取失败，已回滚到操作前状态: ${(syncErr as Error).message}`);
-      }
       if (!this.disposed) {
-        this.isFavorite = restored;
+        this.isFavorite = previous;
         this.favoriteNotice = authFailed
-          ? '登录已失效，收藏未保存'
+          ? lm.getString($r('app.string.detail_fav_login_not_saved'), '登录已失效，收藏未保存')
           : `收藏切换失败: ${(e as Error).message}`;
       }
       Logger.error(TAG, `账号收藏切换失败，已回滚(${authFailed ? 'auth' : 'other'}): ${(e as Error).message}`);
@@ -579,19 +608,145 @@ export class ComicDetailViewModel {
     }
   }
 
+  /** 按当前收藏态从端口缓存回填分类 ID（'' 归一为 'default'；未收藏置空） */
+  private refreshCurrentFavoriteClassId(bid: string, favorited: boolean): void {
+    if (!favorited) {
+      this.currentFavoriteClassId = '';
+      return;
+    }
+    const cached: string | undefined = this.accountFav.getCachedFavoriteClass !== undefined
+      ? this.accountFav.getCachedFavoriteClass(bid)
+      : undefined;
+    if (cached === undefined) {
+      this.currentFavoriteClassId = '';
+    } else {
+      this.currentFavoriteClassId = cached === '' ? FAVORITE_CLASS_DEFAULT : cached;
+    }
+  }
+
+  /**
+   * 懒加载收藏分类列表（Phase 16A 详情页分类选择器用）。
+   * 失败静默降级，仍保留内置「未分类」。
+   */
+  async loadFavoriteClasses(): Promise<void> {
+    if (this.favoriteClassesLoading || this.disposed) {
+      return;
+    }
+    this.favoriteClassesLoading = true;
+    try {
+      const classes: FavoriteClass[] = await this.accountFav.fetchFavoriteClasses();
+      if (!this.disposed) {
+        this.favoriteClasses = classes;
+      }
+    } catch (e) {
+      if (e instanceof AuthRequiredError) {
+        if (!this.disposed) {
+          this.favoriteNotice = LocalizationManager.getInstance().getString(
+            $r('app.string.detail_fav_login_required'),
+            '登录已失效，请重新登录'
+          );
+        }
+      } else {
+        Logger.warn(TAG, `详情页加载收藏分类失败（降级）: ${(e as Error).message}`);
+      }
+    } finally {
+      if (!this.disposed) {
+        this.favoriteClassesLoading = false;
+      }
+    }
+  }
+
+  /**
+   * 将当前漫画加入指定分类或移动到目标分类（Phase 16A）。
+   * - 未收藏 → POST /api/v4/favorites/add（form: bid, class_id）
+   * - 已收藏 → POST /api/v4/favorites/change（form: bid, class）
+   * - 防抖：复用 isFavoritePending；失败回滚保持操作前状态。
+   */
+  async saveFavoriteToClass(classId: string): Promise<boolean> {
+    const detail: ComicDetail | null = this.detail;
+    if (detail === null || detail.id === '' || this.isFavoritePending) {
+      return false;
+    }
+    const lm: LocalizationManager = LocalizationManager.getInstance();
+    if (!this.isAuthenticatedFn()) {
+      this.favoriteNotice = lm.getString(
+        $r('app.string.detail_fav_login_required'),
+        '登录已失效，请重新登录'
+      );
+      return false;
+    }
+    const targetClass: string = classId.trim() === '' ? FAVORITE_CLASS_DEFAULT : classId.trim();
+    const wasFavorited: boolean = this.isFavorite;
+    const previousClass: string = this.currentFavoriteClassId;
+    this.isFavoritePending = true;
+    this.favoriteNotice = '';
+    try {
+      if (wasFavorited) {
+        await this.accountFav.changeFavoriteClass(detail.id, targetClass);
+      } else {
+        await this.accountFav.addFavorite(detail.id, targetClass);
+      }
+      if (!this.disposed) {
+        this.isFavorite = true;
+        detail.favorited = true;
+        this.currentFavoriteClassId = targetClass;
+        this.favoriteNotice = wasFavorited
+          ? lm.getString($r('app.string.detail_fav_moved_to_class'), '已移动到指定分类')
+          : lm.getString($r('app.string.detail_fav_added_to_class'), '已加入指定分类');
+      }
+      return true;
+    } catch (e) {
+      if (!this.disposed) {
+        this.isFavorite = wasFavorited;
+        this.currentFavoriteClassId = previousClass;
+        this.favoriteNotice = e instanceof AuthRequiredError
+          ? lm.getString($r('app.string.detail_fav_login_not_saved'), '登录已失效，收藏未保存')
+          : lm.getString(
+              $r('app.string.detail_fav_class_save_failed_fmt'),
+              '分类保存失败: %s',
+              (e as Error).message
+            );
+      }
+      Logger.warn(TAG, `详情页保存收藏分类失败: ${(e as Error).message}`);
+      return false;
+    } finally {
+      if (!this.disposed) {
+        this.isFavoritePending = false;
+      }
+    }
+  }
+
   /**
    * 页面重新可见时以服务端为准校准收藏态（I-000002 状态同步）。
-   * 不弹提示；失败静默保留当前值，下次进入再校准。
+   * 优先采用 GET /api/v4/book/{id} 返回的权威 favorited（非 null 时）；
+   * 若权威字段缺失再回退到 /get 第 1 页，仅明确命中时置 true，绝不因未命中而误置为 false。
    */
   async resyncFavoriteOnReentry(): Promise<void> {
     const detail: ComicDetail | null = this.detail;
     if (detail === null || detail.id === '' || this.disposed || this.isFavoritePending) {
       return;
     }
+    if (!this.isAuthenticatedFn()) {
+      this.isFavorite = false;
+      this.currentFavoriteClassId = '';
+      return;
+    }
     try {
+      const latest: ComicDetail = await this.source.getComicDetail(detail.id);
+      if (this.disposed) {
+        return;
+      }
+      if (latest.favorited !== null) {
+        this.isFavorite = latest.favorited;
+        detail.favorited = latest.favorited;
+        this.refreshCurrentFavoriteClassId(detail.id, latest.favorited);
+        return;
+      }
       const synced: boolean = await this.syncAccountFavorite(detail.id, this.isFavorite);
-      if (!this.disposed) {
-        this.isFavorite = synced;
+      if (!this.disposed && synced) {
+        this.isFavorite = true;
+        detail.favorited = true;
+        this.refreshCurrentFavoriteClassId(detail.id, true);
       }
     } catch (e) {
       Logger.warn(TAG, `重新进入收藏校准失败（保留当前值）: ${(e as Error).message}`);
@@ -620,16 +775,6 @@ export class ComicDetailViewModel {
 
   // ==================== 内部方法 ====================
 
-  /** 本地收藏查询容错：失败按「未收藏」降级，不掩盖网络结果 */
-  private async safeIsFavorite(comicId: string): Promise<boolean> {
-    try {
-      return await this.local.isFavorite(comicId);
-    } catch (e) {
-      Logger.warn(TAG, `收藏状态读取失败: ${(e as Error).message}`);
-      return false;
-    }
-  }
-
   /** 本地历史查询容错：失败按「无历史」降级 */
   private async safeHistories(comicId: string): Promise<HistoryRecord[]> {
     try {
@@ -641,10 +786,9 @@ export class ComicDetailViewModel {
   }
 
   /**
-   * 以服务端为准校准收藏态（I-000002 状态同步）。
-   * 读 /api/v4/favorites/get 第 1 页，按 Bid 匹配当前漫画；未登录抛 AuthRequiredError。
-   * @param comicId 当前漫画 id
-   * @param fallback /get 异常且非登录失效时返回的兜底值
+   * 仅在权威字段缺失时的保守校准：
+   * 读 /api/v4/favorites/get 第 1 页，仅在明确命中时返回 true，
+   * 未命中时保留 fallback（绝不因超过 20 本收藏而误判为 false）。
    */
   private async syncAccountFavorite(comicId: string, fallback: boolean): Promise<boolean> {
     if (this.favoriteSyncing) {
@@ -662,7 +806,7 @@ export class ComicDetailViewModel {
           return true;
         }
       }
-      return false;
+      return fallback;
     } catch (e) {
       if (e instanceof AuthRequiredError) {
         throw e; // 登录失效需要上抛，由调用方决定提示
@@ -674,17 +818,44 @@ export class ComicDetailViewModel {
     }
   }
 
-  /** 本地收藏库镜像同步（尽力而为）：失败只记日志，不阻断、不改变远端结果 */
-  private async mirrorLocalFavorite(comicId: string, title: string, cover: string,
-    serverState: boolean): Promise<void> {
+  /** 安全拉取云端阅读进度（失败静默返回 null，回退本地 HistoryV2） */
+  private async safeFetchCloudReading(comicId: string): Promise<CloudReadingGetResult | null> {
     try {
-      const localBefore: boolean = await this.local.isFavorite(comicId);
-      if (localBefore === serverState) {
-        return;
-      }
-      await this.local.toggleFavorite(comicId, title, cover);
+      return await this.readingSync.getReadingProgress(comicId);
     } catch (e) {
-      Logger.warn(TAG, `本地收藏镜像同步失败（忽略）: ${(e as Error).message}`);
+      Logger.debug(TAG, `云端阅读进度查询失败（已回退本地）: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /** 将云端进度与本地进度按保守策略合并（仅引导「继续阅读」，不破坏本地 SQLite 真理源） */
+  private mergeCloudReadingProgress(detail: ComicDetail,
+    cloudResult: CloudReadingGetResult | null): void {
+    if (cloudResult === null || !cloudResult.hasData || cloudResult.data === null) {
+      return;
+    }
+    const cloudData = cloudResult.data;
+    const cloudChapter: Chapter | null = detail.isSingleBook && cloudData.chapterId === '0'
+      ? new Chapter('0', detail.title, 1)
+      : this.findChapter(cloudData.chapterId);
+    if (cloudChapter === null) {
+      return;
+    }
+    const localChapter: Chapter | null = this.historyChapterId !== ''
+      ? this.findChapter(this.historyChapterId) : null;
+    const shouldUseCloud: boolean = shouldPreferCloudProgress(
+      cloudData,
+      this.historyChapterId,
+      this.historyUpdateTime,
+      cloudChapter.order,
+      localChapter !== null ? localChapter.order : -1
+    );
+    if (shouldUseCloud) {
+      this.historyChapterId = cloudChapter.id;
+      this.historyChapterTitle = cloudChapter.title;
+      this.historyPageIndex = Math.max(this.pageOf(cloudChapter.id), 1);
+      this.cloudSyncNotice = '已定位至云端最新进度';
+      Logger.info(TAG, `已采用云端阅读进度 bid=${detail.id} cid=${cloudChapter.id}`);
     }
   }
 
@@ -703,10 +874,12 @@ export class ComicDetailViewModel {
       this.historyChapterId = latest.chapterId;
       this.historyChapterTitle = latest.chapterTitle;
       this.historyPageIndex = Math.max(latest.pageIndex, 1);
+      this.historyUpdateTime = latest.updateTime;
     } else {
       this.historyChapterId = '';
       this.historyChapterTitle = '';
       this.historyPageIndex = 0;
+      this.historyUpdateTime = 0;
     }
   }
 
@@ -828,7 +1001,6 @@ export class ComicDetailViewModel {
       fallbackDetail.chapters = chapters;
       fallbackDetail.groups = [new ChapterGroup('offline', isSingleOffline ? '单本' : '已离线章节', chapters)];
 
-      const favorite: boolean = await this.safeIsFavorite(comicId);
       const histories: HistoryRecord[] = await this.safeHistories(comicId);
       if (this.disposed || gen !== this.generation) {
         return false;
@@ -837,7 +1009,7 @@ export class ComicDetailViewModel {
       this.collapseAllGroups(fallbackDetail);
       this.isOfflineFallback = true;
       this.offlineChapterIds = offlineIds;
-      this.isFavorite = favorite;
+      this.isFavorite = false;
       this.applyHistories(histories);
       this.rebuildChapterRows();
       this.loadedComicId = comicId;

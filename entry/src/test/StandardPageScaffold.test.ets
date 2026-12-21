@@ -22,6 +22,7 @@ import { parseAccountFavorites } from '../main/ets/source/NoyAcgProtocol';
 import { ShelfViewModel } from '../main/ets/viewmodel/ShelfViewModel';
 import { AccountFavoriteRepository } from '../main/ets/api/AccountFavoriteRepository';
 import { AccountFavoritePort } from '../main/ets/source/AccountFavoritePort';
+import { ChapterUpdateItem, FavoriteAddResult } from '../main/ets/source/NoyAcgProtocol';
 import { Comic } from '../main/ets/model/Comic';
 import { PageInfo } from '../main/ets/model/PageInfo';
 import { FavoriteClass } from '../main/ets/model/FavoriteClass';
@@ -38,6 +39,20 @@ class StubAccountFavoritePort implements AccountFavoritePort {
   }
 
   async toggleFavorite(_bid: string): Promise<void> {
+  }
+
+  async addFavoriteClass(_name: string): Promise<void> {}
+  async editFavoriteClass(_classId: string, _name: string): Promise<void> {}
+  async deleteFavoriteClass(_classId: string): Promise<void> {}
+  async addFavorite(_bid: string, _classId: string): Promise<FavoriteAddResult> {
+    return { added: true };
+  }
+  async deleteFavorite(_bid: string): Promise<void> {}
+  async changeFavoriteClass(_bid: string, _classId: string): Promise<void> {}
+  async changeFavoriteClassBatch(_bookIds: string[], _classId: string): Promise<void> {}
+  async deleteFavoriteBatch(_bookIds: string[], _type?: string): Promise<void> {}
+  async checkChapterUpdates(_bids: string[]): Promise<ChapterUpdateItem[]> {
+    return [];
   }
 }
 

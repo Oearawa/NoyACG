@@ -1560,6 +1560,7 @@ export interface RawUserProfile {
   Bg?: string;
   Time?: number | string;
   CommentLen?: number | string;
+  Integral?: number | string;
 }
 
 export interface RawUserProfileEnvelope {
@@ -1741,6 +1742,7 @@ export function parseUserInfo(envelope: RawUserProfileEnvelope | undefined,
   info.bgUrl = resolveUserAssetUrl(info.bgPath, originHint);
   info.createdAt = formatTimestamp(raw.Time);
   info.commentCount = toNumber(raw.CommentLen);
+  info.integral = toNumber(raw.Integral);
   return info;
 }
 
@@ -1983,8 +1985,14 @@ export function parseMessageListJson(text: string, kind: string): MessagePageRes
 export const FAVORITE_PAGE_SIZE: number = 20;
 /** 收藏分类特殊值：全部 */
 export const FAVORITE_CLASS_ALL: string = 'all';
+/** 收藏分类特殊值：未分类（favorites/get 的 class 参数与 favorites/add 的 class_id 参数均使用 'default'） */
+export const FAVORITE_CLASS_DEFAULT: string = 'default';
 /** 收藏分类特殊值：收藏的动画（首页已移除番剧，但接口能力保留） */
 export const FAVORITE_CLASS_STREAM: string = 'stream';
+/** 批量删除收藏默认类型（上游 openapi.yaml 默认值 'book'） */
+export const FAVORITE_DELETE_TYPE_BOOK: string = 'book';
+/** 章节更新检测单批最大书籍数（上游 openapi.yaml: minItems 1, maxItems 20） */
+export const FAVORITE_CHAPTER_UPDATES_BATCH_LIMIT: number = 20;
 
 export interface RawFavoriteClass {
   id?: number | string;
@@ -2000,11 +2008,44 @@ export interface RawAccountFavoriteEnvelope {
   status?: string;
   data?: RawBookListItem[];
   count?: number;
+  /** Bid 字符串 → 自定义分类 id；未分类为空串 ""（上游 docs/user/favorites.md） */
+  class_map?: Record<string, string>;
 }
 
-/** toggle 写接口响应：与收藏只读接口同构（status=ok/login/error），无额外业务字段证据 */
+/** 通用收藏写操作响应（toggle / delete / change / batch / class CRUD 均同构） */
 export interface RawFavoriteToggleEnvelope {
   status?: string;
+}
+
+/** 加入收藏响应（POST /api/v4/favorites/add）：status=ok | class_id_err | login */
+export interface RawFavoriteAddEnvelope {
+  status?: string;
+  added?: boolean;
+}
+
+/** 加入收藏解析结果 */
+export interface FavoriteAddResult {
+  /** 本次是否新加了收藏；已收藏时服务端返回 false（幂等） */
+  added: boolean;
+}
+
+/** 章节更新检测条目（POST /api/v4/favorites/chapter_updates 响应 data[]） */
+export interface RawChapterUpdateItem {
+  bid?: number | string;
+  has_update?: boolean;
+}
+
+/** 章节更新检测响应（POST /api/v4/favorites/chapter_updates） */
+export interface RawChapterUpdatesEnvelope {
+  status?: string;
+  data?: RawChapterUpdateItem[];
+  msg?: string;
+}
+
+/** 章节更新检测解析后条目 */
+export interface ChapterUpdateItem {
+  bid: string;
+  hasUpdate: boolean;
 }
 
 /**
@@ -2024,13 +2065,216 @@ export function buildFavoriteToggleForm(bid: string): Record<string, string> {
  * - 成功仅表示「已切换」，新状态由调用方以乐观取反 + /get 重取校准。
  */
 export function parseFavoriteToggle(envelope: RawFavoriteToggleEnvelope | undefined): void {
+  parseFavoriteStatus(envelope, '收藏切换');
+}
+
+/**
+ * 解析通用收藏写操作响应（{ status: 'ok' | 'login' | ... }）。
+ * - status=login → AuthRequiredError；
+ * - status!='ok' → ProtocolError。
+ */
+export function parseFavoriteStatus(envelope: RawFavoriteToggleEnvelope | undefined,
+  actionLabel: string): void {
   if (envelope === undefined || envelope === null) {
-    throw new ProtocolError('收藏切换响应为空');
+    throw new ProtocolError(`${actionLabel}响应为空`);
   }
   ensureAuthorized(envelope.status);
   if (envelope.status !== 'ok') {
-    throw new ProtocolError(`收藏切换返回未知状态: ${envelope.status ?? '(空)'}`);
+    throw new ProtocolError(`${actionLabel}返回未知状态: ${envelope.status ?? '(空)'}`);
   }
+}
+
+/** 构造新增收藏分类表单：POST /api/v4/favorites/class/add（form: name） */
+export function buildFavoriteClassAddForm(name: string): Record<string, string> {
+  return { 'name': name.trim() };
+}
+
+/** 构造编辑收藏分类表单：POST /api/v4/favorites/class/edit（form: class_id, name） */
+export function buildFavoriteClassEditForm(classId: string, name: string): Record<string, string> {
+  return {
+    'class_id': classId.trim(),
+    'name': name.trim()
+  };
+}
+
+/** 构造删除收藏分类表单：POST /api/v4/favorites/class/delete（form: class_id） */
+export function buildFavoriteClassDeleteForm(classId: string): Record<string, string> {
+  return { 'class_id': classId.trim() };
+}
+
+/** 构造加入收藏表单：POST /api/v4/favorites/add（form: bid, class_id） */
+export function buildFavoriteAddForm(bid: string,
+  classId: string = FAVORITE_CLASS_DEFAULT): Record<string, string> {
+  return {
+    'bid': bid.trim(),
+    'class_id': classId.trim()
+  };
+}
+
+/** 解析加入收藏响应：POST /api/v4/favorites/add */
+export function parseFavoriteAdd(envelope: RawFavoriteAddEnvelope | undefined): FavoriteAddResult {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('加入收藏响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status === 'class_id_err') {
+    throw new ProtocolError('收藏分类无效（class_id_err）');
+  }
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`加入收藏返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+  return { added: envelope.added === true };
+}
+
+/** 构造删除收藏表单：POST /api/v4/favorites/delete（form: bid） */
+export function buildFavoriteDeleteForm(bid: string): Record<string, string> {
+  return { 'bid': bid.trim() };
+}
+
+/** 构造移动收藏分类表单：POST /api/v4/favorites/change（form: bid, class） */
+export function buildFavoriteChangeForm(bid: string,
+  classId: string = FAVORITE_CLASS_DEFAULT): Record<string, string> {
+  return {
+    'bid': bid.trim(),
+    'class': classId.trim() === '' ? FAVORITE_CLASS_DEFAULT : classId.trim()
+  };
+}
+
+/** 归一化批量书籍 ID 列表（trim、过滤空串、去重、保序） */
+export function normalizeFavoriteBookIds(bookIds: string[]): string[] {
+  const result: string[] = [];
+  for (let i = 0; i < bookIds.length; i++) {
+    const id: string = bookIds[i].trim();
+    if (id !== '' && result.indexOf(id) < 0) {
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+/**
+ * 构造批量移动分类表单体（重复同名表单字段）：
+ *   book_ids=66377&book_ids=66378&class=<目标分类 id 或 default>
+ */
+export function buildFavoriteChangeBatchFormEncoded(bookIds: string[],
+  classId: string = FAVORITE_CLASS_DEFAULT): string {
+  const normalizedIds: string[] = normalizeFavoriteBookIds(bookIds);
+  const parts: string[] = [];
+  for (let i = 0; i < normalizedIds.length; i++) {
+    parts.push(`book_ids=${encodeURIComponent(normalizedIds[i])}`);
+  }
+  const targetClass: string = classId.trim() === '' ? FAVORITE_CLASS_DEFAULT : classId.trim();
+  parts.push(`class=${encodeURIComponent(targetClass)}`);
+  return parts.join('&');
+}
+
+/**
+ * 构造批量删除收藏表单体（重复同名表单字段）：
+ *   book_ids=66377&book_ids=66378&type=book
+ */
+export function buildFavoriteDeleteBatchFormEncoded(bookIds: string[],
+  type: string = FAVORITE_DELETE_TYPE_BOOK): string {
+  const normalizedIds: string[] = normalizeFavoriteBookIds(bookIds);
+  const parts: string[] = [];
+  for (let i = 0; i < normalizedIds.length; i++) {
+    parts.push(`book_ids=${encodeURIComponent(normalizedIds[i])}`);
+  }
+  const finalType: string = type.trim() === '' ? FAVORITE_DELETE_TYPE_BOOK : type.trim();
+  parts.push(`type=${encodeURIComponent(finalType)}`);
+  return parts.join('&');
+}
+
+/**
+ * 将书籍 ID 字符串数组归一化为正整数 Bid 列表（去重、保序），
+ * 供 POST /api/v4/favorites/chapter_updates 的 JSON 请求体使用。
+ */
+export function normalizeChapterUpdateBids(bids: string[]): number[] {
+  const result: number[] = [];
+  for (let i = 0; i < bids.length; i++) {
+    const raw: string = bids[i].trim();
+    if (raw === '' || !/^\d+$/.test(raw)) {
+      continue;
+    }
+    const parsed: number = Number(raw);
+    if (Number.isSafeInteger(parsed) && parsed > 0 && result.indexOf(parsed) < 0) {
+      result.push(parsed);
+    }
+  }
+  return result;
+}
+
+/** 按上游上限（默认 20 项）切分章节更新检测 Bid 批次 */
+export function chunkChapterUpdateBids(bids: number[],
+  batchSize: number = FAVORITE_CHAPTER_UPDATES_BATCH_LIMIT): number[][] {
+  const limit: number = batchSize > 0 ? Math.min(batchSize, FAVORITE_CHAPTER_UPDATES_BATCH_LIMIT)
+    : FAVORITE_CHAPTER_UPDATES_BATCH_LIMIT;
+  const chunks: number[][] = [];
+  for (let i = 0; i < bids.length; i += limit) {
+    chunks.push(bids.slice(i, i + limit));
+  }
+  return chunks;
+}
+
+/** 构造章节更新检测 JSON 请求体：POST /api/v4/favorites/chapter_updates */
+export function buildChapterUpdatesBody(bids: number[]): Record<string, Object> {
+  return { 'bids': bids };
+}
+
+/** 解析章节更新检测响应（防御式：缺 bid / 非布尔 has_update 安全忽略或归一化） */
+export function parseChapterUpdates(
+  envelope: RawChapterUpdatesEnvelope | undefined
+): ChapterUpdateItem[] {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('章节更新检测响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status === 'bid_err') {
+    const msg: string = toText(envelope.msg);
+    throw new ProtocolError(msg !== '' ? msg : '章节更新检测参数错误（bid_err）');
+  }
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`章节更新检测返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+  const raw: RawChapterUpdateItem[] = Array.isArray(envelope.data) ? envelope.data : [];
+  const items: ChapterUpdateItem[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry: RawChapterUpdateItem = raw[i];
+    if (entry === undefined || entry === null) {
+      continue;
+    }
+    const bid: string = toId(entry.bid);
+    if (bid === '') {
+      continue;
+    }
+    items.push({
+      bid: bid,
+      hasUpdate: entry.has_update === true
+    });
+  }
+  return items;
+}
+
+/** 防御式提取收藏列表响应中的 class_map（Bid → 自定义分类 id；未分类为空串 ""） */
+export function parseAccountFavoriteClassMap(
+  envelope: RawAccountFavoriteEnvelope | undefined
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (envelope === undefined || envelope === null) {
+    return result;
+  }
+  const rawMap: Record<string, string> | undefined = envelope.class_map;
+  if (rawMap === undefined || rawMap === null || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+    return result;
+  }
+  const keys: string[] = Object.keys(rawMap);
+  for (let i = 0; i < keys.length; i++) {
+    const key: string = keys[i];
+    const value: string | undefined = rawMap[key];
+    if (typeof value === 'string') {
+      result[key] = value;
+    }
+  }
+  return result;
 }
 
 /** 构造账号收藏请求表单：page 必带；class 非空且非 'all' 时追加 */
@@ -2219,4 +2463,613 @@ export function parseSignInResult(envelope: RawSignInEnvelope | undefined): Sign
     };
   }
   throw new ProtocolError(toText(envelope.msg) !== '' ? toText(envelope.msg) : '签到失败');
+}
+
+// ==================== 云端阅读进度同步与浏览历史（Phase 16B） ====================
+
+/** 云端浏览历史固定分页大小（上游 docs/user/reading.md：每页 20 条，无 len/over） */
+export const HISTORY_PAGE_SIZE: number = 20;
+
+/** 云端阅读进度 data 字段（snake_case，上游 openapi.yaml ReadingProgress） */
+export interface RawCloudReadingData {
+  bid?: number | string;
+  chapter_id?: number | string;
+  uid?: number | string;
+  updated_at?: number | string;
+}
+
+/** 读取云端阅读进度响应：GET /api/v4/sync/reading/{bid} */
+export interface RawCloudReadingGetEnvelope {
+  status?: string;
+  has_data?: boolean;
+  data?: RawCloudReadingData | null;
+  msg?: string;
+  sync_time?: number | string;
+}
+
+/** 上报云端阅读进度响应：POST /api/v4/sync/reading */
+export interface RawCloudReadingPostEnvelope {
+  status?: string;
+  accepted?: boolean;
+  has_data?: boolean;
+  data?: RawCloudReadingData | null;
+  msg?: string;
+  sync_time?: number | string;
+}
+
+/** 云端浏览历史响应：POST /api/v3/history */
+export interface RawCloudHistoryEnvelope {
+  status?: string;
+  data?: RawBookListItem[];
+}
+
+/** 清空云端浏览历史响应：POST /api/v3/history/clear */
+export interface RawCloudHistoryClearEnvelope {
+  status?: string;
+}
+
+/** 归一化后的云端阅读进度 */
+export interface CloudReadingProgress {
+  bid: string;
+  chapterId: string;
+  uid: string;
+  /** 秒级 Unix 时间戳（0 = 缺失） */
+  updatedAt: number;
+}
+
+/** 读取云端阅读进度解析结果 */
+export interface CloudReadingGetResult {
+  hasData: boolean;
+  data: CloudReadingProgress | null;
+  /** 秒级 Unix 时间戳（0 = 缺失） */
+  syncTime: number;
+  msg: string;
+}
+
+/** 上报云端阅读进度解析结果 */
+export interface CloudReadingPostResult {
+  accepted: boolean;
+  hasData: boolean;
+  data: CloudReadingProgress | null;
+  syncTime: number;
+  msg: string;
+}
+
+function parseCloudReadingData(raw: RawCloudReadingData | null | undefined): CloudReadingProgress | null {
+  if (raw === undefined || raw === null || typeof raw !== 'object') {
+    return null;
+  }
+  const chapterId: string = toId(raw.chapter_id);
+  if (chapterId === '') {
+    return null;
+  }
+  const updatedRaw: number | undefined = toFiniteNumber(raw.updated_at);
+  return {
+    bid: toId(raw.bid),
+    chapterId: chapterId,
+    uid: toId(raw.uid),
+    updatedAt: updatedRaw !== undefined && updatedRaw > 0 ? Math.floor(updatedRaw) : 0
+  };
+}
+
+/** 构造上报阅读进度表单：POST /api/v4/sync/reading（form: bid, chapter_id） */
+export function buildReadingSyncPostForm(bid: string, chapterId: string): Record<string, string> {
+  return {
+    'bid': bid.trim(),
+    'chapter_id': chapterId.trim()
+  };
+}
+
+/** 解析 GET /api/v4/sync/reading/{bid} 响应 */
+export function parseCloudReadingGet(
+  envelope: RawCloudReadingGetEnvelope | undefined
+): CloudReadingGetResult {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('云端阅读进度响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`云端阅读进度返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+  const syncRaw: number | undefined = toFiniteNumber(envelope.sync_time);
+  const parsedData: CloudReadingProgress | null = parseCloudReadingData(envelope.data);
+  const hasData: boolean = envelope.has_data === true && parsedData !== null;
+  return {
+    hasData: hasData,
+    data: hasData ? parsedData : null,
+    syncTime: syncRaw !== undefined && syncRaw > 0 ? Math.floor(syncRaw) : 0,
+    msg: toText(envelope.msg)
+  };
+}
+
+/** 解析 POST /api/v4/sync/reading 响应 */
+export function parseCloudReadingPost(
+  envelope: RawCloudReadingPostEnvelope | undefined
+): CloudReadingPostResult {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('上报阅读进度响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`上报阅读进度返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+  const syncRaw: number | undefined = toFiniteNumber(envelope.sync_time);
+  const parsedData: CloudReadingProgress | null = parseCloudReadingData(envelope.data);
+  const hasData: boolean = envelope.has_data === true && parsedData !== null;
+  return {
+    accepted: envelope.accepted !== false,
+    hasData: hasData,
+    data: parsedData,
+    syncTime: syncRaw !== undefined && syncRaw > 0 ? Math.floor(syncRaw) : 0,
+    msg: toText(envelope.msg)
+  };
+}
+
+/** 构造拉取云端浏览历史表单：POST /api/v3/history（form: start） */
+export function buildCloudHistoryForm(start: number): Record<string, string> {
+  const safeStart: number = Number.isFinite(start) && start > 0 ? Math.floor(start) : 0;
+  return { 'start': String(safeStart) };
+}
+
+/**
+ * 解析云端浏览历史响应：POST /api/v3/history。
+ * 响应无 len / over / count 字段，以本页原始条数 >= 20 判断是否还有下一页。
+ */
+export function parseCloudHistory(envelope: RawCloudHistoryEnvelope | undefined,
+  start: number = 0): PageInfo<Comic> {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('云端历史响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`云端历史返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+  const rawList: RawBookListItem[] | undefined = envelope.data;
+  if (rawList === undefined) {
+    throw new ProtocolError('云端历史响应缺少 data 字段');
+  }
+  if (!Array.isArray(rawList)) {
+    throw new ProtocolError('云端历史响应 data 不是数组');
+  }
+  const comics: Comic[] = mapBookArray(rawList);
+  const page: number = Math.floor(Math.max(0, start) / HISTORY_PAGE_SIZE) + 1;
+  const hasMore: boolean = rawList.length >= HISTORY_PAGE_SIZE;
+  return new PageInfo<Comic>(page, -1, comics, hasMore, -1);
+}
+
+/** 解析清空云端浏览历史响应：POST /api/v3/history/clear */
+export function parseCloudHistoryClear(
+  envelope: RawCloudHistoryClearEnvelope | undefined
+): void {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('清空云端历史响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`清空云端历史返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+}
+
+// ==================== 追更推送通知与首页随机推荐（Phase 16C） ====================
+
+/** 推送条目原始结构（上游 openapi.yaml PushItem） */
+export interface RawPushItem {
+  bid?: number | string;
+  create_time?: number | string;
+  name?: string;
+  update_id?: number | string;
+}
+
+/** 推送列表/未读推送响应（GET /api/v4/push、GET /api/v4/push/unread） */
+export interface RawPushEnvelope {
+  status?: string;
+  data?: RawPushItem[];
+  message?: string;
+}
+
+/** 标记推送已读响应（POST /api/v4/push/set/read） */
+export interface RawPushReadEnvelope {
+  status?: string;
+}
+
+/** 归一化后的追更推送条目 */
+export interface PushNoticeItem {
+  /** 作品 Bid */
+  bid: string;
+  /** 作品名称 */
+  name: string;
+  /** 封面地址（由 bid 派生） */
+  cover: string;
+  /** 更新 ID（字符串） */
+  updateId: string;
+  /** 推送创建时间（Unix 秒；0 = 缺失） */
+  createTime: number;
+  /** 展示日期（YYYY-MM-DD；'' = 缺失） */
+  timeText: string;
+  /** 是否未读（UI 与未读集合合并） */
+  unread: boolean;
+}
+
+/** 随机推荐书籍响应（POST /api/v4/book/random） */
+export interface RawRandomBooksEnvelope {
+  status?: string;
+  data?: RawBookListItem[];
+}
+
+/** 构造标记某部作品推送已读表单：POST /api/v4/push/set/read（form: comic_id） */
+export function buildPushReadForm(comicId: string): Record<string, string> {
+  return { 'comic_id': comicId.trim() };
+}
+
+/** 防御式解析追更推送列表（GET /api/v4/push、/api/v4/push/unread） */
+export function parsePushList(envelope: RawPushEnvelope | undefined,
+  defaultUnread: boolean = false): PushNoticeItem[] {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('推送列表响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`推送列表返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+  const raw: RawPushItem[] = Array.isArray(envelope.data) ? envelope.data : [];
+  const items: PushNoticeItem[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry: RawPushItem = raw[i];
+    if (entry === undefined || entry === null) {
+      continue;
+    }
+    const bid: string = toId(entry.bid);
+    if (bid === '') {
+      continue;
+    }
+    const tsRaw: number | undefined = toFiniteNumber(entry.create_time);
+    const createTime: number = tsRaw !== undefined && tsRaw > 0 ? Math.floor(tsRaw) : 0;
+    items.push({
+      bid: bid,
+      name: toText(entry.name),
+      cover: buildCoverUrl(bid),
+      updateId: toId(entry.update_id),
+      createTime: createTime,
+      timeText: createTime > 0 ? formatTimestamp(createTime) : '',
+      unread: defaultUnread
+    });
+  }
+  return items;
+}
+
+/** 解析标记推送已读响应（POST /api/v4/push/set/read） */
+export function parsePushRead(envelope: RawPushReadEnvelope | undefined): void {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('标记推送已读响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`标记推送已读返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+}
+
+/** 防御式解析随机推荐书籍响应（POST /api/v4/book/random） */
+export function parseRandomBooks(envelope: RawRandomBooksEnvelope | undefined): Comic[] {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('随机推荐响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`随机推荐返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+  const rawList: RawBookListItem[] | undefined = envelope.data;
+  if (rawList === undefined) {
+    throw new ProtocolError('随机推荐响应缺少 data 字段');
+  }
+  if (!Array.isArray(rawList)) {
+    throw new ProtocolError('随机推荐响应 data 不是数组');
+  }
+  return mapBookArray(rawList);
+}
+
+// ==================== 徽章佩戴 / 积分流水 / 积分商店 / 装扮上传（Phase 16D） ====================
+
+/** 积分流水固定分页大小（上游 docs/user/points.md：40 条/页） */
+export const POINT_RECORD_PAGE_SIZE: number = 40;
+/** 积分商店固定分页大小（上游 docs/user/store.md：40 条/页） */
+export const STORE_PAGE_SIZE: number = 40;
+/** 图床源站（与社区上传一致，禁止发送 NOY_SESSION） */
+export const NOY_BUCKET_ORIGIN: string = 'https://bucket.noymanga.com';
+
+/** 徽章切换响应（POST /api/v3/set_badge_show） */
+export interface RawBadgeToggleEnvelope {
+  status?: string;
+}
+
+/** 积分流水原始条目（value 单位为 1/100 积分） */
+export interface RawPointRecordItem {
+  id?: number | string;
+  value?: number | string;
+  time?: number | string;
+  comment?: string;
+}
+
+/** 积分流水响应（POST /api/v3/point_record） */
+export interface RawPointRecordEnvelope {
+  status?: string;
+  data?: RawPointRecordItem[];
+}
+
+/** 归一化积分流水条目 */
+export interface PointRecordItem {
+  id: string;
+  /** 原始整数值（1/100 积分，100 = +1.00） */
+  valueRaw: number;
+  /** 格式化带符号积分文本（如 +1.00 / -15.00） */
+  valueText: string;
+  /** 秒级 Unix 时间戳 */
+  time: number;
+  /** 格式化日期（YYYY-MM-DD HH:mm 或 YYYY-MM-DD） */
+  timeText: string;
+  /** 变动说明 */
+  comment: string;
+}
+
+/** 积分商店原始条目 */
+export interface RawStoreItem {
+  id?: number | string;
+  name?: string;
+  des?: string;
+  image?: string;
+  price?: number | string;
+  amount?: number | string;
+  sort?: number | string;
+}
+
+/** 积分商店列表响应（POST /api/v3/store_list） */
+export interface RawStoreListEnvelope {
+  status?: string;
+  data?: RawStoreItem[];
+  len?: number | string;
+  buy?: number[];
+  time?: Record<string, number | string>;
+}
+
+/** 归一化积分商店商品 */
+export interface StoreProductItem {
+  id: string;
+  name: string;
+  des: string;
+  imageUrl: string;
+  /** 原始价格（1/100 积分） */
+  priceRaw: number;
+  /** 展示价格文本（如 15.00） */
+  priceText: string;
+  /** 剩余库存（-1 = 不限量） */
+  amount: number;
+  sort: number;
+  /** 账号已拥有状态值（来自 time[id]；0 = 未拥有） */
+  ownedValue: number;
+}
+
+/** 积分商店分页结果 */
+export interface StoreListResult {
+  items: StoreProductItem[];
+  totalLen: number;
+  hasMore: boolean;
+  ownedMap: Record<string, number>;
+}
+
+/** 积分商店兑换响应（POST /api/v3/buy_store） */
+export interface RawStoreBuyEnvelope {
+  status?: string;
+}
+
+/** 积分商店兑换结果枚举（上游特有枚举：ok / not_found / amount / login） */
+export type StoreBuyStatus = 'ok' | 'not_found' | 'amount';
+
+/** 图床 Token 响应（POST /api/get_image_bucket_token） */
+export interface RawBucketTokenEnvelope {
+  status?: string;
+  token?: string;
+}
+
+/** 图床头像/背景上传响应（POST /bucket/api/upload_avatar | /upload_bg） */
+export interface RawBucketUploadEnvelope {
+  status?: string;
+}
+
+/** 将 1/100 积分单位格式化为保留 2 位小数的文本 */
+export function formatPointsFromCents(raw: number, withSign: boolean = false): string {
+  const safe: number = Number.isFinite(raw) ? raw : 0;
+  const display: string = (safe / 100).toFixed(2);
+  if (withSign && safe > 0) {
+    return `+${display}`;
+  }
+  return display;
+}
+
+/** 构造徽章佩戴切换表单：POST /api/v3/set_badge_show（form: id） */
+export function buildBadgeToggleForm(badgeId: string): Record<string, string> {
+  return { 'id': badgeId.trim() };
+}
+
+/** 解析徽章佩戴切换响应 */
+export function parseBadgeToggle(envelope: RawBadgeToggleEnvelope | undefined): void {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('徽章切换响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`徽章切换返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+}
+
+/** 构造积分流水请求表单：POST /api/v3/point_record（form: page） */
+export function buildPointRecordForm(page: number): Record<string, string> {
+  const p: number = Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
+  return { 'page': String(p) };
+}
+
+/** 防御式解析积分流水响应（40 条/页，无 len/over） */
+export function parsePointRecords(envelope: RawPointRecordEnvelope | undefined): PageInfo<PointRecordItem> {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('积分流水响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`积分流水返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+  const raw: RawPointRecordItem[] = Array.isArray(envelope.data) ? envelope.data : [];
+  const items: PointRecordItem[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry: RawPointRecordItem = raw[i];
+    if (entry === undefined || entry === null) {
+      continue;
+    }
+    const id: string = toId(entry.id);
+    if (id === '') {
+      continue;
+    }
+    const valRaw: number = toFiniteNumber(entry.value) ?? 0;
+    const tRaw: number = toFiniteNumber(entry.time) ?? 0;
+    const timeSec: number = tRaw > 0 ? Math.floor(tRaw) : 0;
+    items.push({
+      id: id,
+      valueRaw: valRaw,
+      valueText: formatPointsFromCents(valRaw, true),
+      time: timeSec,
+      timeText: timeSec > 0 ? formatTimestamp(timeSec) : '',
+      comment: toText(entry.comment)
+    });
+  }
+  return new PageInfo<PointRecordItem>(1, -1, items, raw.length >= POINT_RECORD_PAGE_SIZE, -1);
+}
+
+/** 解析商品图片 URL（相对路径拼图床根地址） */
+function resolveStoreImageUrl(raw: string): string {
+  const clean: string = raw.trim();
+  if (clean === '') {
+    return '';
+  }
+  if (clean.startsWith('http://') || clean.startsWith('https://')) {
+    return clean;
+  }
+  return `${NOY_BUCKET_ORIGIN}${clean.startsWith('/') ? clean : '/' + clean}`;
+}
+
+/** 构造积分商店请求表单：POST /api/v3/store_list（form: page） */
+export function buildStoreListForm(page: number): Record<string, string> {
+  const p: number = Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
+  return { 'page': String(p) };
+}
+
+/** 防御式解析积分商店列表响应（跳过 time 中的非数字键如 uid） */
+export function parseStoreList(envelope: RawStoreListEnvelope | undefined,
+  page: number = 1): StoreListResult {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('积分商店响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status !== 'ok') {
+    throw new ProtocolError(`积分商店返回未知状态: ${envelope.status ?? '(空)'}`);
+  }
+  const ownedMap: Record<string, number> = {};
+  if (envelope.time !== undefined && envelope.time !== null &&
+    typeof envelope.time === 'object' && !Array.isArray(envelope.time)) {
+    const keys: string[] = Object.keys(envelope.time);
+    for (let i = 0; i < keys.length; i++) {
+      const k: string = keys[i];
+      if (!/^\d+$/.test(k)) {
+        continue; // 跳过 uid 等非商品 ID 键
+      }
+      const v: number | undefined = toFiniteNumber(envelope.time[k]);
+      ownedMap[k] = v !== undefined && v > 0 ? Math.floor(v) : 0;
+    }
+  }
+  const raw: RawStoreItem[] = Array.isArray(envelope.data) ? envelope.data : [];
+  const items: StoreProductItem[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry: RawStoreItem = raw[i];
+    if (entry === undefined || entry === null) {
+      continue;
+    }
+    const id: string = toId(entry.id);
+    if (id === '') {
+      continue;
+    }
+    const priceRaw: number = toFiniteNumber(entry.price) ?? 0;
+    const amountRaw: number | undefined = toFiniteNumber(entry.amount);
+    const sortRaw: number = toFiniteNumber(entry.sort) ?? 0;
+    items.push({
+      id: id,
+      name: toText(entry.name),
+      des: toText(entry.des),
+      imageUrl: resolveStoreImageUrl(toText(entry.image)),
+      priceRaw: priceRaw,
+      priceText: formatPointsFromCents(priceRaw, false),
+      amount: amountRaw !== undefined ? Math.floor(amountRaw) : -1,
+      sort: Math.floor(sortRaw),
+      ownedValue: ownedMap[id] ?? 0
+    });
+  }
+  items.sort((a: StoreProductItem, b: StoreProductItem): number => a.sort - b.sort);
+  const totalLen: number = toFiniteNumber(envelope.len) ?? items.length;
+  const hasMore: boolean = totalLen > page * STORE_PAGE_SIZE || raw.length >= STORE_PAGE_SIZE;
+  return {
+    items: items,
+    totalLen: Math.max(0, Math.floor(totalLen)),
+    hasMore: hasMore,
+    ownedMap: ownedMap
+  };
+}
+
+/** 构造兑换商品表单：POST /api/v3/buy_store（form: id） */
+export function buildStoreBuyForm(productId: string): Record<string, string> {
+  return { 'id': productId.trim() };
+}
+
+/** 解析积分商店兑换响应（特有枚举：ok / not_found / amount / login） */
+export function parseStoreBuy(envelope: RawStoreBuyEnvelope | undefined): StoreBuyStatus {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('兑换商品响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  if (envelope.status === 'ok') {
+    return 'ok';
+  }
+  if (envelope.status === 'not_found') {
+    return 'not_found';
+  }
+  if (envelope.status === 'amount') {
+    return 'amount';
+  }
+  throw new ProtocolError(`兑换商品返回未知状态: ${envelope.status ?? '(空)'}`);
+}
+
+/** 解析图床 Token 响应（POST /api/get_image_bucket_token） */
+export function parseBucketToken(envelope: RawBucketTokenEnvelope | undefined): string {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('图床 token 响应为空');
+  }
+  ensureAuthorized(envelope.status);
+  const token: string = toText(envelope.token).trim();
+  if (token === '') {
+    throw new ProtocolError('未能获取有效的图床 token');
+  }
+  return token;
+}
+
+/** 解析图床头像/背景上传响应（错误码含 size / ext / token_error / token_format_error） */
+export function parseBucketUpload(envelope: RawBucketUploadEnvelope | undefined): void {
+  if (envelope === undefined || envelope === null) {
+    throw new ProtocolError('图床上传响应为空');
+  }
+  if (envelope.status === 'ok') {
+    return;
+  }
+  throw new ProtocolError(`上传失败: ${envelope.status ?? 'unknown'}`);
+}
+
+/** 构造图床上传专用请求头（严禁携带 Cookie / NOY_SESSION） */
+export function buildBucketUploadHeaders(): Record<string, string> {
+  return {
+    'origin': 'https://noymanga.com',
+    'referer': 'https://noymanga.com/'
+  };
 }

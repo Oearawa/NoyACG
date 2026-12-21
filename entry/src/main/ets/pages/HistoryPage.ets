@@ -1,5 +1,5 @@
 /**
- * HistoryPage.ets —— 阅读历史页面（对齐官方横向漫画卡片与响应式双列网格）
+ * HistoryPage.ets —— 阅读历史页面（Phase 16B：本地记录 + 云端历史）
  */
 import { HdsNavDestination } from '@kit.UIDesignKit';
 import { Comic } from '../model/Comic';
@@ -11,11 +11,17 @@ import { LocalizationManager } from '../utils/LocalizationManager';
 import { ViewportState } from '../utils/ViewportState';
 import { COVER_ASPECT_RATIO, ResponsiveLayoutMetrics, resolveLayoutPolicy } from '../responsive/LayoutPolicy';
 import { contentEndInset } from '../utils/BottomInset';
-import { ThemeColors, ThemeDims } from '../utils/Theme';
+import { ThemeColors, ThemeDims, ThemeFonts } from '../utils/Theme';
 import { StandardPageScaffold } from '../components/StandardPageScaffold';
+import { SegmentSelector } from '../components/SegmentSelector';
+import { LoadingState, EmptyState } from '../components/StatusViews';
 import { MangaImage } from '../components/MangaImage';
 import { ComicBadgeOverlay } from '../components/ComicBadgeOverlay';
-import { HistoryViewModel } from '../viewmodel/HistoryViewModel';
+import {
+  HISTORY_TAB_CLOUD,
+  HISTORY_TAB_LOCAL,
+  HistoryViewModel
+} from '../viewmodel/HistoryViewModel';
 import { Logger } from '../utils/Logger';
 import { cardPressOpacity, cardPressScale, cardSpringCurve } from '../utils/SpringMotion';
 
@@ -29,8 +35,9 @@ export struct HistoryPage {
   @Local layout: ResponsiveLayoutMetrics = ViewportState.getInstance().getLayoutPolicy();
   @Local columns: number = ViewportState.getInstance().getLayoutPolicy().listLanes;
   @Local private pressedComicId: string = '';
+  @Local private cloudRefreshing: boolean = false;
+  @Local private lm: LocalizationManager = LocalizationManager.getInstance();
   private prefs: PreferenceManager = PreferenceManager.getInstance();
-  private lm: LocalizationManager = LocalizationManager.getInstance();
   private readonly syncViewport = (): void => {
     const vp: ViewportState = ViewportState.getInstance();
     const targetW: number = this.containerWidth > 0 ? this.containerWidth : vp.widthVp;
@@ -49,6 +56,10 @@ export struct HistoryPage {
 
   aboutToDisappear(): void {
     ViewportState.getInstance().removeListener(this.syncViewport);
+  }
+
+  private isCloud(): boolean {
+    return this.vm.activeTab === HISTORY_TAB_CLOUD;
   }
 
   private bottomListInset(): number {
@@ -77,6 +88,32 @@ export struct HistoryPage {
   }
 
   private confirmClearAll(): void {
+    if (this.isCloud()) {
+      if (this.vm.cloudItems.length === 0) {
+        return;
+      }
+      this.getUIContext().showAlertDialog({
+        title: this.lm.getString($r('app.string.history_cloud_clear_title'), '清空云端历史'),
+        message: this.lm.getString(
+          $r('app.string.history_cloud_clear_msg'),
+          '此操作不可恢复，将删除账号下的全部云端浏览记录。'
+        ),
+        autoCancel: true,
+        primaryButton: {
+          value: this.lm.getString($r('app.string.common_cancel'), '取消'),
+          action: () => {}
+        },
+        secondaryButton: {
+          value: this.lm.getString($r('app.string.common_clear'), '清空'),
+          fontColor: ThemeColors.ERROR,
+          action: () => {
+            void this.doClearCloud();
+          }
+        }
+      });
+      return;
+    }
+
     if (this.vm.records.length === 0) {
       return;
     }
@@ -107,9 +144,28 @@ export struct HistoryPage {
     }
   }
 
+  private async doClearCloud(): Promise<void> {
+    const ok: boolean = await this.vm.clearCloudHistory();
+    if (ok) {
+      this.toast(this.lm.getString($r('app.string.history_cloud_cleared'), '已清空云端历史'));
+    } else {
+      this.toast(this.lm.getString($r('app.string.history_clear_failed'), '清空失败，请稍后重试'));
+    }
+  }
+
+  private doCloudRefresh(): void {
+    this.cloudRefreshing = true;
+    this.vm.loadCloudHistory(true).then(() => {
+      this.cloudRefreshing = false;
+    }).catch(() => {
+      this.cloudRefreshing = false;
+    });
+  }
+
   @Builder
   RightTrashAction() {
-    if (this.vm.records.length > 0) {
+    if ((this.isCloud() && this.vm.cloudItems.length > 0 && !this.vm.cloudNeedsLogin) ||
+      (!this.isCloud() && this.vm.records.length > 0)) {
       Stack({ alignContent: Alignment.Center }) {
         SymbolGlyph($r('sys.symbol.trash'))
           .fontSize(22)
@@ -117,7 +173,9 @@ export struct HistoryPage {
       }
       .width(44)
       .height(44)
-      .accessibilityText(this.lm.getString($r('app.string.history_clear_title'), '清空历史记录'))
+      .accessibilityText(this.isCloud()
+        ? this.lm.getString($r('app.string.history_cloud_clear_title'), '清空云端历史')
+        : this.lm.getString($r('app.string.history_clear_title'), '清空历史记录'))
       .onClick(() => {
         this.confirmClearAll();
       })
@@ -159,11 +217,11 @@ export struct HistoryPage {
 
   @Builder
   HistoryItemCard(record: HistoryRecord) {
-    this.HistoryCardBody(record, HistoryViewModel.toComic(record))
+    this.ComicRowCard(HistoryViewModel.toComic(record), this.progressText(record), record.comicId)
   }
 
   @Builder
-  HistoryCardBody(record: HistoryRecord, comic: Comic) {
+  ComicRowCard(comic: Comic, subtitle: string, keyId: string) {
     Row({ space: 10 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         MangaImage({ imageUrl: comic.cover, coverFill: true })
@@ -249,13 +307,15 @@ export struct HistoryPage {
           .width('100%')
         }
 
-        Text(this.progressText(record))
-          .fontSize(12)
-          .fontColor(ThemeColors.TEXT_MUTED)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .margin({ top: 2 })
+        if (subtitle !== '') {
+          Text(subtitle)
+            .fontSize(12)
+            .fontColor(ThemeColors.TEXT_MUTED)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .margin({ top: 2 })
+        }
       }
       .justifyContent(FlexAlign.Start)
       .alignItems(HorizontalAlign.Start)
@@ -267,63 +327,199 @@ export struct HistoryPage {
     .backgroundColor(ThemeColors.CARD)
     .alignItems(VerticalAlign.Top)
     .scale({
-      x: cardPressScale(this.pressedComicId === record.comicId),
-      y: cardPressScale(this.pressedComicId === record.comicId)
+      x: cardPressScale(this.pressedComicId === keyId),
+      y: cardPressScale(this.pressedComicId === keyId)
     })
-    .opacity(cardPressOpacity(this.pressedComicId === record.comicId))
+    .opacity(cardPressOpacity(this.pressedComicId === keyId))
     .animation({ curve: cardSpringCurve() })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {
-        this.pressedComicId = record.comicId;
+        this.pressedComicId = keyId;
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        if (this.pressedComicId === record.comicId) {
+        if (this.pressedComicId === keyId) {
           this.pressedComicId = '';
         }
       }
     })
     .onClick(() => {
-      this.pageStack.pushPathByName('ComicDetail', record.comicId);
+      this.pageStack.pushPathByName('ComicDetail', comic.id);
     })
   }
 
   @Builder
-  HistoryContent() {
-    // 统一响应式列表：单一 List 组件通过 .lanes() 原地重排 1 栏 / 2 栏，保留滚动位置与左滑删除
-    List({ space: 8 }) {
-      ForEach(this.vm.records, (record: HistoryRecord) => {
-        ListItem() {
-          this.HistoryItemCard(record)
-        }
-        .swipeAction({ end: { builder: (): void => { this.DeleteSwipeAction(record.comicId); } } })
-      }, (record: HistoryRecord) => `${record.comicId}_${record.title ?? ''}_${record.updateTime}`)
+  LocalHistoryContent() {
+    if (this.vm.isLoading && this.vm.records.length === 0) {
+      LoadingState()
+    } else if (this.vm.errorMessage !== '' && this.vm.records.length === 0) {
+      Column({ space: 10 }) {
+        Text(this.vm.errorMessage)
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.ERROR)
+          .textAlign(TextAlign.Center)
+        Text($r('app.string.common_retry'))
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.PRIMARY)
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+          .borderWidth(1)
+          .borderColor(ThemeColors.PRIMARY)
+          .borderRadius(14)
+          .onClick(() => {
+            void this.vm.load();
+          })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+      .padding(24)
+    } else if (this.vm.records.length === 0) {
+      EmptyState({
+        icon: $r('sys.symbol.clock'),
+        title: this.lm.getString($r('app.string.history_empty'), '暂无阅读历史'),
+        message: ''
+      })
+    } else {
+      List({ space: 8 }) {
+        ForEach(this.vm.records, (record: HistoryRecord) => {
+          ListItem() {
+            this.HistoryItemCard(record)
+          }
+          .swipeAction({ end: { builder: (): void => { this.DeleteSwipeAction(record.comicId); } } })
+        }, (record: HistoryRecord) => `${record.comicId}_${record.title ?? ''}_${record.updateTime}`)
+      }
+      .lanes(this.layout.listLanes, this.layout.listGutterVp)
+      .width('100%')
+      .layoutWeight(1)
+      .padding({
+        left: this.layout.pagePaddingVp,
+        right: this.layout.pagePaddingVp,
+        top: 8
+      })
+      .contentEndOffset(this.bottomListInset())
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
     }
-    .lanes(this.layout.listLanes, this.layout.listGutterVp)
+  }
+
+  @Builder
+  CloudHistoryContent() {
+    if (this.vm.cloudLoading && this.vm.cloudItems.length === 0) {
+      LoadingState()
+    } else if (this.vm.cloudNeedsLogin) {
+      Column({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.lock'))
+          .fontSize(34)
+          .fontColor([ThemeColors.TEXT_MUTED])
+        Text($r('app.string.history_cloud_login_prompt'))
+          .fontSize(ThemeFonts.BODY)
+          .fontColor(ThemeColors.TEXT_SECONDARY)
+        Text($r('app.string.common_go_login'))
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.PRIMARY)
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+          .borderWidth(1)
+          .borderColor(ThemeColors.PRIMARY)
+          .borderRadius(14)
+          .onClick(() => {
+            this.pageStack.pushPathByName('LoginPage', null);
+          })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+    } else if (this.vm.cloudError !== '' && this.vm.cloudItems.length === 0) {
+      Column({ space: 10 }) {
+        Text(this.vm.cloudError)
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.ERROR)
+          .textAlign(TextAlign.Center)
+        Text($r('app.string.common_retry'))
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.PRIMARY)
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+          .borderWidth(1)
+          .borderColor(ThemeColors.PRIMARY)
+          .borderRadius(14)
+          .onClick(() => {
+            void this.vm.loadCloudHistory(true);
+          })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+      .padding(24)
+    } else if (this.vm.cloudItems.length === 0) {
+      EmptyState({
+        icon: $r('sys.symbol.clock'),
+        title: this.lm.getString($r('app.string.history_cloud_empty'), '暂无云端浏览历史'),
+        message: ''
+      })
+    } else {
+      Refresh({ refreshing: this.cloudRefreshing!! }) {
+        List({ space: 8 }) {
+          ForEach(this.vm.cloudItems, (item: Comic) => {
+            ListItem() {
+              this.ComicRowCard(item, '', `cloud_${item.id}`)
+            }
+          }, (item: Comic) => item.id)
+        }
+        .lanes(this.layout.listLanes, this.layout.listGutterVp)
+        .width('100%')
+        .height('100%')
+        .padding({
+          left: this.layout.pagePaddingVp,
+          right: this.layout.pagePaddingVp,
+          top: 8
+        })
+        .contentEndOffset(this.bottomListInset())
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .onReachEnd(() => {
+          void this.vm.loadMoreCloudHistory();
+        })
+      }
+      .onRefreshing(() => {
+        this.doCloudRefresh();
+      })
+      .layoutWeight(1)
+      .width('100%')
+    }
+  }
+
+  @Builder
+  HistoryContent() {
+    Column({ space: 0 }) {
+      Column() {
+        SegmentSelector({
+          labels: [
+            this.lm.getString($r('app.string.history_tab_local'), '本地记录'),
+            this.lm.getString($r('app.string.history_tab_cloud'), '云端历史')
+          ],
+          selectedIndex: this.isCloud() ? 1 : 0,
+          onSelect: (index: number) => {
+            this.vm.setActiveTab(index === 1 ? HISTORY_TAB_CLOUD : HISTORY_TAB_LOCAL);
+          }
+        })
+      }
+      .width('100%')
+      .padding({ left: this.layout.pagePaddingVp, right: this.layout.pagePaddingVp, top: 6, bottom: 4 })
+
+      if (this.isCloud()) {
+        this.CloudHistoryContent()
+      } else {
+        this.LocalHistoryContent()
+      }
+    }
     .width('100%')
     .height('100%')
-    .padding({
-      left: this.layout.pagePaddingVp,
-      right: this.layout.pagePaddingVp,
-      top: 8
-    })
-    .contentEndOffset(this.bottomListInset())
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
   }
 
   build() {
     HdsNavDestination() {
       StandardPageScaffold({
         title: $r('app.string.history_title'),
-        isLoading: this.vm.isLoading,
-        hasContent: this.vm.records.length > 0,
-        isEmpty: !this.vm.isLoading && this.vm.errorMessage === '' && this.vm.records.length === 0,
-        errorMessage: this.vm.errorMessage,
-        emptyIcon: $r('sys.symbol.clock'),
-        emptyTitle: $r('app.string.history_empty'),
-        emptyMessage: '',
-        onRetry: (): void => {
-          void this.vm.load();
-        },
+        isLoading: false,
+        hasContent: true,
+        isEmpty: false,
         onWidthMeasured: (widthVp: number): void => {
           this.containerWidth = widthVp;
           this.syncViewport();
@@ -341,6 +537,9 @@ export struct HistoryPage {
     .backgroundColor(ThemeColors.BG)
     .onShown(() => {
       void this.vm.load();
+      if (this.isCloud()) {
+        void this.vm.loadCloudHistory(true);
+      }
     })
   }
 }

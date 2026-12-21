@@ -192,6 +192,7 @@ export struct ComicReader {
     this.preloadScheduler.dispose();
     this.progressStore.cancelPending();
     void this.flushCurrentProgress();
+    void this.progressStore.syncProgressToCloud(this.param.comicId, this.activeChapterId);
     void this.deviceController.exitReader();
   }
 
@@ -461,6 +462,7 @@ export struct ComicReader {
     }
     this.resumeIndex = Math.max(savedPage - 1, 0);
     await this.loadActiveChapter(savedPage, true);
+    void this.progressStore.syncProgressToCloud(this.param.comicId, target.id);
   }
 
   private switchToPrevChapter(): void {

@@ -1,6 +1,14 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { MSG_TYPE_COMMUNITY_REPLY, MSG_TYPE_REPLY, MSG_TYPE_SYSMSG } from '../main/ets/model/Message';
-import { ROUTE_SHELF, SHELF_ENTRY } from '../main/ets/model/ProfileMenu';
+import { MSG_TYPE_COMMUNITY_REPLY, MSG_TYPE_PUSH, MSG_TYPE_REPLY, MSG_TYPE_SYSMSG } from '../main/ets/model/Message';
+import {
+  DAILY_ACTIONS,
+  POINTS_STORE_ENTRY,
+  ROUTE_POINTS_STORE,
+  ROUTE_SHELF,
+  SHELF_ENTRY
+} from '../main/ets/model/ProfileMenu';
+import { resolveComicCardClickAction } from '../main/ets/components/ComicCardView';
+import { ThemeDims } from '../main/ets/utils/Theme';
 import {
   CommunityPost,
   NOY_BUCKET_ORIGIN,
@@ -113,6 +121,20 @@ export default function messageAndNavTabsTest(): void {
       expect(ROUTE_SHELF).assertEqual('ShelfPage');
       expect(SHELF_ENTRY.route).assertEqual('ShelfPage');
       expect(SHELF_ENTRY.title).assertEqual('我的收藏');
+      expect(MSG_TYPE_PUSH).assertEqual('push');
+      expect(DAILY_ACTIONS.length).assertEqual(3);
+      expect(POINTS_STORE_ENTRY.key).assertEqual('points_store');
+      expect(POINTS_STORE_ENTRY.route).assertEqual(ROUTE_POINTS_STORE);
+      expect(POINTS_STORE_ENTRY.title).assertEqual('积分商店');
+    });
+
+    it('batchCardClickNeverNavigatesToDetailAndRailRadiiAreConcentric', 0, () => {
+      expect(resolveComicCardClickAction(true, true)).assertEqual('select');
+      expect(resolveComicCardClickAction(true, false)).assertEqual('select');
+      expect(resolveComicCardClickAction(false, true)).assertEqual('custom');
+      expect(resolveComicCardClickAction(false, false)).assertEqual('detail');
+      // 侧栏外圆角 20vp - 内边距 6vp = 内部选中项圆角 14vp（严格同心）
+      expect(ThemeDims.NAV_RAIL_RADIUS - 6).assertEqual(ThemeDims.NAV_RAIL_ITEM_RADIUS);
     });
   });
 }

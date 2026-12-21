@@ -140,3 +140,29 @@ export async function pickAndCacheCommunityImages(
   }
   return out;
 }
+
+/** 选定单张图片并复制到沙盒临时目录（供头像/背景上传使用，Phase 16D） */
+export async function pickSingleImageToCache(
+  context: common.Context,
+  prefix: string = 'profile'
+): Promise<CommunityDraftImage | null> {
+  const list: CommunityDraftImage[] = await pickAndCacheCommunityImages(context, 1);
+  if (list.length === 0) {
+    return null;
+  }
+  const picked: CommunityDraftImage = list[0];
+  Logger.info(TAG, `已缓存单张图片用于 ${prefix} 上传`);
+  return picked;
+}
+
+/** 删除沙盒临时图片文件（尽力而为，忽略异常） */
+export function removeCachedTempFile(filePath: string): void {
+  if (filePath.trim() === '') {
+    return;
+  }
+  try {
+    fs.unlinkSync(filePath);
+  } catch (_e) {
+    // 忽略文件已不存在等清理异常
+  }
+}

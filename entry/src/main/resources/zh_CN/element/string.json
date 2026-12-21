@@ -110,7 +110,7 @@
     },
     {
       "name": "menu_shelf_desc",
-      "value": "账号收藏与本地书架管理"
+      "value": "账号收藏与分类管理"
     },
     {
       "name": "menu_history",
@@ -698,7 +698,7 @@
     },
     {
       "name": "home_section_quality",
-      "value": "高质榜"
+      "value": "高质量榜"
     },
     {
       "name": "blocked_scope_local",
@@ -982,19 +982,7 @@
     },
     {
       "name": "shelf_count_account",
-      "value": "账号 %d 部"
-    },
-    {
-      "name": "shelf_count_local",
-      "value": "本地 %d 部"
-    },
-    {
-      "name": "shelf_seg_account",
-      "value": "账号收藏"
-    },
-    {
-      "name": "shelf_seg_local",
-      "value": "本地收藏"
+      "value": "%d 部"
     },
     {
       "name": "shelf_account_empty_title",
@@ -1007,14 +995,6 @@
     {
       "name": "shelf_account_login_prompt",
       "value": "登录后可查看账号收藏"
-    },
-    {
-      "name": "shelf_local_empty_title",
-      "value": "本地暂无收藏"
-    },
-    {
-      "name": "shelf_local_empty_msg",
-      "value": "在详情页点亮星标，即可加入本地收藏"
     },
     {
       "name": "common_go_login",
@@ -2307,6 +2287,358 @@
     {
       "name": "reader_page_turn_animation",
       "value": "翻页动画"
+    },
+    {
+      "name": "common_save",
+      "value": "保存"
+    },
+    {
+      "name": "shelf_class_all",
+      "value": "全部"
+    },
+    {
+      "name": "shelf_class_default",
+      "value": "未分类"
+    },
+    {
+      "name": "shelf_class_manage",
+      "value": "管理分类"
+    },
+    {
+      "name": "shelf_class_create",
+      "value": "新建"
+    },
+    {
+      "name": "shelf_class_rename",
+      "value": "重命名"
+    },
+    {
+      "name": "shelf_class_new_placeholder",
+      "value": "输入新分类名称"
+    },
+    {
+      "name": "shelf_class_empty",
+      "value": "暂无自定义分类"
+    },
+    {
+      "name": "shelf_class_created",
+      "value": "分类已创建"
+    },
+    {
+      "name": "shelf_class_renamed",
+      "value": "分类已重命名"
+    },
+    {
+      "name": "shelf_class_deleted",
+      "value": "分类已删除"
+    },
+    {
+      "name": "shelf_class_delete_title",
+      "value": "删除分类"
+    },
+    {
+      "name": "shelf_class_delete_confirm_fmt",
+      "value": "确定删除分类「%s」吗？"
+    },
+    {
+      "name": "shelf_action_delete",
+      "value": "删除"
+    },
+    {
+      "name": "shelf_op_failed",
+      "value": "操作失败，请稍后重试"
+    },
+    {
+      "name": "shelf_check_updates",
+      "value": "检查更新"
+    },
+    {
+      "name": "shelf_checking_updates",
+      "value": "检查中..."
+    },
+    {
+      "name": "shelf_updates_badge_fmt",
+      "value": "%d 部有更新"
+    },
+    {
+      "name": "shelf_updates_found_fmt",
+      "value": "发现 %d 部作品有新章节"
+    },
+    {
+      "name": "shelf_updates_none",
+      "value": "暂无新章节更新"
+    },
+    {
+      "name": "shelf_batch_manage",
+      "value": "批量管理"
+    },
+    {
+      "name": "shelf_batch_done",
+      "value": "完成"
+    },
+    {
+      "name": "shelf_batch_select_all",
+      "value": "全选"
+    },
+    {
+      "name": "shelf_batch_deselect_all",
+      "value": "取消全选"
+    },
+    {
+      "name": "shelf_batch_selected_fmt",
+      "value": "已选 %d"
+    },
+    {
+      "name": "shelf_batch_move",
+      "value": "移动到分类"
+    },
+    {
+      "name": "shelf_batch_move_title",
+      "value": "移动到分类"
+    },
+    {
+      "name": "shelf_batch_move_done",
+      "value": "已移动到目标分类"
+    },
+    {
+      "name": "shelf_batch_delete_title",
+      "value": "批量删除收藏"
+    },
+    {
+      "name": "shelf_batch_delete_confirm_fmt",
+      "value": "确定删除选中的 %d 部收藏吗？"
+    },
+    {
+      "name": "shelf_batch_delete_done",
+      "value": "已删除选中收藏"
+    },
+    {
+      "name": "detail_pick_fav_class",
+      "value": "选择收藏分类"
+    },
+    {
+      "name": "detail_fav_class_saved",
+      "value": "已更新收藏分类"
+    },
+    {
+      "name": "detail_cloud_progress_synced",
+      "value": "云端进度"
+    },
+    {
+      "name": "history_tab_local",
+      "value": "本地记录"
+    },
+    {
+      "name": "history_tab_cloud",
+      "value": "云端历史"
+    },
+    {
+      "name": "history_cloud_login_prompt",
+      "value": "登录后可查看云端浏览历史"
+    },
+    {
+      "name": "history_cloud_empty",
+      "value": "暂无云端浏览历史"
+    },
+    {
+      "name": "history_cloud_clear_title",
+      "value": "清空云端历史"
+    },
+    {
+      "name": "history_cloud_clear_msg",
+      "value": "此操作不可恢复，将删除账号下的全部云端浏览记录。"
+    },
+    {
+      "name": "history_cloud_cleared",
+      "value": "已清空云端历史"
+    },
+    {
+      "name": "detail_fav_login_required",
+      "value": "登录已失效，请重新登录"
+    },
+    {
+      "name": "detail_fav_moved_to_class",
+      "value": "已移动到指定分类"
+    },
+    {
+      "name": "detail_fav_added_to_class",
+      "value": "已加入指定分类"
+    },
+    {
+      "name": "detail_fav_login_not_saved",
+      "value": "登录已失效，收藏未保存"
+    },
+    {
+      "name": "detail_fav_class_save_failed_fmt",
+      "value": "分类保存失败: %s"
+    },
+    {
+      "name": "message_kind_push",
+      "value": "更新推送"
+    },
+    {
+      "name": "message_push_empty",
+      "value": "暂无作品更新推送"
+    },
+    {
+      "name": "message_push_title_fallback",
+      "value": "收藏作品 #%s"
+    },
+    {
+      "name": "message_push_updated_id_fmt",
+      "value": "有新章节更新 (#%s)"
+    },
+    {
+      "name": "message_push_updated",
+      "value": "有新章节更新"
+    },
+    {
+      "name": "home_section_random",
+      "value": "随机推荐"
+    },
+    {
+      "name": "home_random_refresh",
+      "value": "换一批"
+    },
+    {
+      "name": "home_random_load_failed",
+      "value": "随机推荐加载失败"
+    },
+    {
+      "name": "profile_uploading_asset",
+      "value": "正在上传图片..."
+    },
+    {
+      "name": "profile_avatar_updated",
+      "value": "头像已更新"
+    },
+    {
+      "name": "profile_bg_updated",
+      "value": "背景图已更新"
+    },
+    {
+      "name": "profile_upload_failed",
+      "value": "上传失败，请稍后重试"
+    },
+    {
+      "name": "profile_badge_worn",
+      "value": "已佩戴徽章"
+    },
+    {
+      "name": "profile_badge_removed",
+      "value": "已取消佩戴"
+    },
+    {
+      "name": "profile_badge_failed",
+      "value": "徽章切换失败，请稍后重试"
+    },
+    {
+      "name": "profile_badge_manage",
+      "value": "徽章佩戴"
+    },
+    {
+      "name": "profile_badge_empty",
+      "value": "暂无可用徽章"
+    },
+    {
+      "name": "profile_badge_status_worn",
+      "value": "已佩戴"
+    },
+    {
+      "name": "profile_badge_status_wear",
+      "value": "佩戴"
+    },
+    {
+      "name": "profile_points_fmt",
+      "value": "积分 %s"
+    },
+    {
+      "name": "profile_asset_sheet_title",
+      "value": "装扮设置"
+    },
+    {
+      "name": "profile_change_avatar",
+      "value": "更换头像"
+    },
+    {
+      "name": "profile_change_bg",
+      "value": "更换主页背景"
+    },
+    {
+      "name": "store_title",
+      "value": "积分商店"
+    },
+    {
+      "name": "store_login_required",
+      "value": "登录后可查看积分与兑换商品"
+    },
+    {
+      "name": "store_current_points",
+      "value": "当前积分"
+    },
+    {
+      "name": "store_tab_shop",
+      "value": "积分商店"
+    },
+    {
+      "name": "store_tab_records",
+      "value": "积分流水"
+    },
+    {
+      "name": "store_empty",
+      "value": "暂无可兑换商品"
+    },
+    {
+      "name": "store_price_fmt",
+      "value": "%s 积分"
+    },
+    {
+      "name": "store_stock_fmt",
+      "value": "剩余 %d"
+    },
+    {
+      "name": "store_action_buy",
+      "value": "兑换"
+    },
+    {
+      "name": "store_buy_confirm_title",
+      "value": "确认兑换"
+    },
+    {
+      "name": "store_buy_confirm_msg_fmt",
+      "value": "确认消耗 %1$s 积分兑换「%2$s」吗？兑换后不可撤销。"
+    },
+    {
+      "name": "store_buy_success",
+      "value": "兑换成功"
+    },
+    {
+      "name": "store_buy_insufficient",
+      "value": "积分不足"
+    },
+    {
+      "name": "store_buy_not_found",
+      "value": "商品不存在或已下架"
+    },
+    {
+      "name": "store_buy_failed",
+      "value": "兑换失败，请稍后重试"
+    },
+    {
+      "name": "store_records_empty",
+      "value": "暂无积分流水"
+    },
+    {
+      "name": "store_record_default_comment",
+      "value": "积分变动"
+    },
+    {
+      "name": "menu_points_store",
+      "value": "积分商店"
+    },
+    {
+      "name": "menu_points_store_desc",
+      "value": "积分流水与商品兑换"
     }
   ]
 }

@@ -15,6 +15,7 @@ import { PageInfo } from '../model/PageInfo';
 import { HomeFeed } from '../model/HomeFeed';
 import { BasicDataSource } from '../utils/BasicDataSource';
 import { IComicSource } from '../source/IComicSource';
+import { RandomBooksPort } from '../source/DiscoverySourcePort';
 import { noyAcgSource } from '../source/NoyAcgSource';
 import { BOOKLIST_SORT_NEW, BOOKLIST_FINISHED_ALL } from '../source/NoyAcgProtocol';
 import { HttpError } from '../api/HttpManager';
@@ -41,6 +42,8 @@ export class HomeViewModel {
   readonly collectionSource: BasicDataSource<Comic> = new BasicDataSource<Comic>();
   /** 高质量推荐（proportion）分区数据源 */
   readonly qualitySource: BasicDataSource<Comic> = new BasicDataSource<Comic>();
+  /** 随机推荐分区数据源（Phase 16C：POST /api/v4/book/random） */
+  readonly randomSource: BasicDataSource<Comic> = new BasicDataSource<Comic>();
 
   /** 最新推荐数据源别名 */
   get latestSource(): BasicDataSource<Comic> {
@@ -52,6 +55,10 @@ export class HomeViewModel {
   @Trace favDayCount: number = 0;
   @Trace collectionCount: number = 0;
   @Trace qualityCount: number = 0;
+  @Trace randomCount: number = 0;
+  @Trace randomLoading: boolean = false;
+  @Trace randomError: string = '';
+  @Trace randomRevision: number = 0;
 
   /** 触底加载更多中（控制 WaterFlow 底部 Loading 条） */
   @Trace isLoading: boolean = false;
@@ -95,17 +102,21 @@ export class HomeViewModel {
   private homeRequested: boolean = false;
   /** 漫画源 */
   private source: IComicSource;
+  /** 随机推荐端口（Phase 16C） */
+  private randomPort: RandomBooksPort;
   /** 统一请求代际序号（防并发乱序覆盖） */
   private requestGeneration: number = 0;
   private listGeneration: number = 0;
   private homeGeneration: number = 0;
+  private randomGeneration: number = 0;
   /** 正在同步中的目标分级版本号（防止同修订号在途期间重复触发） */
   private inFlightTargetRevision: number = -1;
   /** 轻量分级判据（用于与 RatingSync 语义对齐） */
   private ratingSync: RatingSyncState = new RatingSyncState();
 
-  constructor(source?: IComicSource) {
+  constructor(source?: IComicSource, randomPort?: RandomBooksPort) {
     this.source = source ?? noyAcgSource;
+    this.randomPort = randomPort ?? noyAcgSource;
     this.committedRatingRevision = this.ratingSync.currentSeenRevision();
   }
 
@@ -117,6 +128,46 @@ export class HomeViewModel {
   /** 组件销毁时释放列表数据 */
   dispose(): void {
     this.comicDataSource.clear();
+    this.randomSource.clear();
+  }
+
+  /**
+   * 拉取随机推荐漫画（Phase 16C：POST /api/v4/book/random）。
+   * - 带防抖（randomLoading）；
+   * - 复用 filterComics（BlockedTagManager 屏蔽标签过滤）；
+   * - 失败仅更新 randomError，不影响首页其他区块。
+   */
+  async loadRandomBooks(force: boolean = false): Promise<boolean> {
+    if (this.randomLoading && !force) {
+      return false;
+    }
+    const gen: number = ++this.randomGeneration;
+    this.randomLoading = true;
+    this.randomError = '';
+    try {
+      const raw: Comic[] = await this.randomPort.fetchRandomBooks();
+      if (gen !== this.randomGeneration) {
+        return false;
+      }
+      const visible: Comic[] = filterComics(raw);
+      this.randomSource.reloadData(visible);
+      this.randomCount = visible.length;
+      this.randomRevision++;
+      Logger.info(TAG, `随机推荐加载成功: ${visible.length}/${raw.length} 条`);
+      return true;
+    } catch (e) {
+      if (gen !== this.randomGeneration) {
+        return false;
+      }
+      const msg: string = e instanceof HttpError ? e.message : (e as Error).message;
+      this.randomError = msg;
+      Logger.warn(TAG, `随机推荐加载失败（局部降级）: ${msg}`);
+      return false;
+    } finally {
+      if (gen === this.randomGeneration) {
+        this.randomLoading = false;
+      }
+    }
   }
 
   /**

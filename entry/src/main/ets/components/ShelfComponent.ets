@@ -1,33 +1,22 @@
 /**
- * ShelfComponent.ets —— 收藏页（账号收藏 / 本地收藏，Phase 14-J2）
+ * ShelfComponent.ets —— 收藏页（纯账号收藏，Phase 14-J2 + Phase 16A）
  *
  * 结构：
  *   标题栏（收藏 + 计数）
- *   分段选择器（账号收藏 / 本地收藏）
- *   列表（Grid + LazyForEach + ComicCardView，与首页一致）
- *
- * - 登录用户默认「账号收藏」（只读接口 /api/v4/favorites/get），游客默认「本地收藏」；
- * - 账号收藏支持下拉刷新 / 触底分页 / 空态 / 错误 / 登录失效；
- * - 本地收藏保持原有本地数据库逻辑，两套数据严格区分、互不写入。
+ *   分类栏 + 工具栏（检查更新 / 管理分类 / 批量管理）+ 网格列表 + 批量底部操作栏
  */
 import { Comic } from '../model/Comic';
-import { ShelfViewModel, SHELF_SOURCE_ACCOUNT } from '../viewmodel/ShelfViewModel';
+import { FavoriteClass } from '../model/FavoriteClass';
+import { ShelfViewModel } from '../viewmodel/ShelfViewModel';
+import { FAVORITE_CLASS_ALL, FAVORITE_CLASS_DEFAULT } from '../source/NoyAcgProtocol';
 import { ComicCardView } from './ComicCardView';
-import { SegmentSelector } from './SegmentSelector';
 import { LoadingState, EmptyState } from './StatusViews';
 import { SafeAreaManager } from '../utils/SafeAreaManager';
 import { ViewportState } from '../utils/ViewportState';
 import { ResponsiveLayoutMetrics, resolveLayoutPolicy } from '../responsive/LayoutPolicy';
 import { mainTabBottomClearanceVp, normalizeAvoid } from '../utils/BottomInset';
 import { ThemeColors, ThemeDims, ThemeFonts } from '../utils/Theme';
-import {
-  computeColumns,
-  buildColumnsTemplate,
-  computeTileWidth,
-  computeCoverHeight,
-} from '../utils/ResponsiveGrid';
 import { Logger } from '../utils/Logger';
-import { STABLE_COVER_FALLBACK_HEIGHT } from '../utils/StableLayout';
 import { prefetchComicsAround, cancelPrefetch } from '../utils/ImagePrefetch';
 import { RatingBridge } from '../utils/RatingBridge';
 import { LocalizationManager } from '../utils/LocalizationManager';
@@ -53,7 +42,16 @@ export struct ShelfComponent {
   @Local coverHeight: number = ViewportState.getInstance().getLayoutPolicy().coverHeightVp;
   /** 下拉刷新状态 */
   @Local refreshing: boolean = false;
-  private readonly shelfSwiperController: SwiperController = new SwiperController();
+  /** 分类管理 Sheet 显隐 */
+  @Local showClassManagerSheet: boolean = false;
+  /** 批量移动目标分类 Sheet 显隐 */
+  @Local showMoveClassSheet: boolean = false;
+  /** 新建分类输入文本 */
+  @Local newClassName: string = '';
+  /** 正在重命名的分类 ID */
+  @Local editingClassId: string = '';
+  /** 重命名输入文本 */
+  @Local editingClassName: string = '';
   private readonly syncViewport = (): void => {
     const vp: ViewportState = ViewportState.getInstance();
     const targetW: number = this.containerWidth > 0 ? this.containerWidth : vp.widthVp;
@@ -66,10 +64,7 @@ export struct ShelfComponent {
       this.coverHeight = metrics.coverHeightVp;
     }
   };
-  /**
-   * 本 Tab 是否为当前活动 Tab（由 Index 注入，Phase 14-T2）。
-   * 非活动时停止分级订阅，避免被保留的隐藏 Tab 继续发请求；切回时恢复订阅并检查 revision。
-   */
+  /** 本 Tab 是否为当前活动 Tab */
   @Param active: boolean = true;
   /** 是否作为独立二级路由页面（ShelfPage）挂载；为 true 时隐藏冗余顶栏并只保留系统底部避让 */
   @Param inSubPage: boolean = false;
@@ -88,7 +83,6 @@ export struct ShelfComponent {
     this.vm.refreshForRating();
   });
 
-  /** Tab 活动状态变化（Phase 14-T2）：活动 → 订阅并检查 revision；非活动 → 退订 */
   @Monitor('active')
   onActiveChanged(): void {
     if (this.active) {
@@ -96,6 +90,7 @@ export struct ShelfComponent {
       this.vm.reloadIfRatingChanged();
     } else {
       this.ratingBridge.stop();
+      this.closeMoveSheetIfOpen();
     }
   }
 
@@ -108,25 +103,36 @@ export struct ShelfComponent {
     SafeAreaManager.getStatusBarHeight().then((height: number) => {
       this.statusBarHeight = height;
     });
-    // 登录 → 账号收藏；游客 → 本地收藏
-    // Phase 14-S：先让 VM 检查分级是否变化（变化则自动重载当前数据源）
     this.vm.reloadIfRatingChanged();
-    this.vm.initDefaultSource();
+    this.vm.refreshActive(false);
   }
 
   aboutToDisappear(): void {
     ViewportState.getInstance().removeListener(this.syncViewport);
     this.ratingBridge.stop();
+    this.closeBatchMode();
     cancelPrefetch('shelf_account');
-    cancelPrefetch('shelf_local');
   }
 
-  private isAccount(): boolean {
-    return this.vm.activeSource === SHELF_SOURCE_ACCOUNT;
+  private closeMoveSheetIfOpen(): void {
+    if (this.showMoveClassSheet) {
+      this.showMoveClassSheet = false;
+    }
   }
 
-  private onSegment(index: number): void {
-    this.vm.setActiveSource(index === 0 ? SHELF_SOURCE_ACCOUNT : 'local');
+  private closeBatchMode(): void {
+    this.closeMoveSheetIfOpen();
+    if (this.vm.isBatchMode) {
+      this.vm.exitBatchMode();
+    }
+  }
+
+  private showToast(message: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });
+    } catch (e) {
+      Logger.warn(TAG, `Toast 展示失败: ${(e as Error).message}`);
+    }
   }
 
   private doRefresh(): void {
@@ -138,81 +144,117 @@ export struct ShelfComponent {
     });
   }
 
+  private handleCheckUpdates(): void {
+    if (this.vm.checkingUpdates) {
+      return;
+    }
+    this.vm.checkChapterUpdates().then((count: number) => {
+      if (count < 0) {
+        return; // 未登录或失败静默降级
+      }
+      if (count > 0) {
+        this.showToast(this.lm.getString(
+          $r('app.string.shelf_updates_found_fmt'),
+          '发现 %d 部作品有新章节',
+          count
+        ));
+      } else {
+        this.showToast(this.lm.getString(
+          $r('app.string.shelf_updates_none'),
+          '暂无新章节更新'
+        ));
+      }
+    });
+  }
+
+  private confirmDeleteClass(item: FavoriteClass): void {
+    this.getUIContext().showAlertDialog({
+      title: this.lm.getString($r('app.string.shelf_class_delete_title'), '删除分类'),
+      message: this.lm.getString(
+        $r('app.string.shelf_class_delete_confirm_fmt'),
+        '确定删除分类「%s」吗？',
+        item.name
+      ),
+      primaryButton: {
+        value: this.lm.getString($r('app.string.common_cancel'), '取消'),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: this.lm.getString($r('app.string.shelf_action_delete'), '删除'),
+        fontColor: ThemeColors.ERROR,
+        action: () => {
+          this.vm.deleteFavoriteClass(item.id).then((ok: boolean) => {
+            if (ok) {
+              if (this.editingClassId === item.id) {
+                this.editingClassId = '';
+                this.editingClassName = '';
+              }
+              this.showToast(this.lm.getString($r('app.string.shelf_class_deleted'), '分类已删除'));
+            } else {
+              this.showToast(this.lm.getString($r('app.string.shelf_op_failed'), '操作失败，请稍后重试'));
+            }
+          });
+        }
+      }
+    });
+  }
+
+  private confirmBatchDelete(): void {
+    const count: number = this.vm.selectedBids.length;
+    if (count === 0) {
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: this.lm.getString($r('app.string.shelf_batch_delete_title'), '批量删除收藏'),
+      message: this.lm.getString(
+        $r('app.string.shelf_batch_delete_confirm_fmt'),
+        '确定删除选中的 %d 部收藏吗？',
+        count
+      ),
+      primaryButton: {
+        value: this.lm.getString($r('app.string.common_cancel'), '取消'),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: this.lm.getString($r('app.string.shelf_action_delete'), '删除'),
+        fontColor: ThemeColors.ERROR,
+        action: () => {
+          this.vm.batchDeleteSelected().then((ok: boolean) => {
+            if (ok) {
+              this.closeMoveSheetIfOpen();
+              this.showToast(this.lm.getString($r('app.string.shelf_batch_delete_done'), '已删除选中收藏'));
+            } else {
+              this.showToast(this.lm.getString($r('app.string.shelf_op_failed'), '操作失败，请稍后重试'));
+            }
+          });
+        }
+      }
+    });
+  }
+
+  private handleBatchMove(targetClassId: string): void {
+    this.showMoveClassSheet = false;
+    this.vm.batchMoveToClass(targetClassId).then((ok: boolean) => {
+      if (ok) {
+        this.showToast(this.lm.getString($r('app.string.shelf_batch_move_done'), '已移动到目标分类'));
+      } else {
+        this.showToast(this.lm.getString($r('app.string.shelf_op_failed'), '操作失败，请稍后重试'));
+      }
+    });
+  }
+
   build() {
     Column() {
-      if (!this.inSubPage) {
-        // 标题栏：统一 52vp 高 + 16vp 水平边距 + 无边框状态胶囊
-        Row() {
-          Text($r('app.string.shelf_title'))
-            .fontSize(22)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(ThemeColors.TEXT_STRONG)
-          Blank()
-          Text(this.isAccount()
-            ? this.lm.getString($r('app.string.shelf_count_account'), '账号 %d 部', this.vm.accountDisplayCount())
-            : this.lm.getString($r('app.string.shelf_count_local'), '本地 %d 部', this.vm.favoriteList.length))
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(ThemeColors.TEXT_STRONG)
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .backgroundColor(ThemeColors.SURFACE)
-            .borderRadius(16)
-        }
-        .width('100%')
-        .height(this.statusBarHeight + 52)
-        .alignItems(VerticalAlign.Center)
-        .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      } else {
-        Column().width('100%').height(8)
-      }
-
-      // 分段：账号收藏 / 本地收藏
       Column() {
-        SegmentSelector({
-          labels: [
-            this.lm.getString($r('app.string.shelf_seg_account'), '账号收藏'),
-            this.lm.getString($r('app.string.shelf_seg_local'), '本地收藏')
-          ],
-          selectedIndex: this.isAccount() ? 0 : 1,
-          onSelect: (index: number) => {
-            this.shelfSwiperController.changeIndex(index, true);
-            this.onSegment(index);
-          }
-        })
+        this.AccountContent()
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 6, bottom: 10 })
-
-      // 内容：Swiper 左右滑动切换账号收藏 / 本地收藏
-      Swiper(this.shelfSwiperController) {
-        Column() {
-          this.AccountContent()
-        }
-        .width('100%')
-        .height('100%')
-
-        Column() {
-          this.LocalContent()
-        }
-        .width('100%')
-        .height('100%')
-      }
-      .index(this.isAccount() ? 0 : 1)
-      .loop(false)
-      .indicator(false)
-      .duration(220)
-      .curve(Curve.FastOutSlowIn)
-      .cachedCount(1)
       .layoutWeight(1)
-      .width('100%')
-      .onChange((index: number) => {
-        this.onSegment(index);
-      })
     }
     .width('100%')
     .height('100%')
     .backgroundColor(ThemeColors.BG)
-    .onAreaChange((oldValue: Area, newValue: Area) => {
+    .onAreaChange((_oldValue: Area, newValue: Area) => {
       const w: number = Number(newValue.width);
       if (!Number.isFinite(w) || w <= 0) {
         return;
@@ -230,51 +272,465 @@ export struct ShelfComponent {
   // ==================== 账号收藏 ====================
 
   @Builder
-  AccountContent() {
-    if (this.vm.accountLoading && this.vm.accountList.length === 0) {
-      LoadingState()
-    } else if (this.vm.accountNeedsLogin) {
-      this.LoginPrompt()
-    } else if (this.vm.accountError !== '' && this.vm.accountList.length === 0) {
-      this.ErrorPrompt(this.vm.accountError)
-    } else if (this.vm.accountList.length === 0) {
-      EmptyState({
-        icon: $r('sys.symbol.bookmark'),
-        title: this.lm.getString($r('app.string.shelf_account_empty_title'), '账号暂无收藏'),
-        message: this.lm.getString($r('app.string.shelf_account_empty_msg'), '在 NoyAcg 网站收藏的漫画会显示在这里')
-      })
-    } else {
-      Refresh({ refreshing: this.refreshing!! }) {
-        Grid() {
-          LazyForEach(this.vm.accountDataSource, (item: Comic, index: number) => {
-            GridItem() {
-              ComicCardView({ comic: item, coverHeight: this.coverHeight })
-            }
-            .onAppear(() => {
-              prefetchComicsAround(this.vm.accountList, index, 'shelf_account');
-            })
-          }, (item: Comic) => item.id)
+  AccountToolbar() {
+    Column({ space: 6 }) {
+      // 第 1 行：主标题 + 紧跟紧凑数量徽章 + 右侧统一聚合操作按钮组
+      Row({ space: 8 }) {
+        Row({ space: 8 }) {
+          if (!this.inSubPage) {
+            Text($r('app.string.shelf_title'))
+              .fontSize(22)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(ThemeColors.TEXT_STRONG)
+              .maxLines(1)
+          }
+          Text(this.lm.getString($r('app.string.shelf_count_account'), '%d 部', this.vm.accountDisplayCount()))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeColors.TEXT_SECONDARY)
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .backgroundColor(ThemeColors.SURFACE)
+            .borderRadius(12)
+            .maxLines(1)
         }
-        .columnsTemplate(this.layout.gridColumnsTemplate)
-        .columnsGap(this.layout.gridGapVp)
-        .rowsGap(this.layout.gridGapVp)
-        .cachedCount(ThemeDims.LIST_CACHED_COUNT)
-        .padding({ left: this.layout.pagePaddingVp, right: this.layout.pagePaddingVp, top: 4, bottom: 12 })
-        // Phase 15-R2：末尾留白与悬浮栏同源（侧栏形态只留系统避让）
-        .contentEndOffset(this.navEndInset())
+        .alignItems(VerticalAlign.Center)
+        .flexShrink(0)
+
+        Blank()
+
+        if (!this.vm.accountNeedsLogin) {
+          Row({ space: 6 }) {
+            if (this.vm.accountList.length > 0) {
+              Row({ space: 4 }) {
+                SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                  .fontSize(12)
+                  .fontColor([ThemeColors.TEXT_SECONDARY])
+                Text(this.vm.checkingUpdates
+                  ? $r('app.string.shelf_checking_updates')
+                  : $r('app.string.shelf_check_updates'))
+                  .fontSize(12)
+                  .fontColor(ThemeColors.TEXT_SECONDARY)
+                  .maxLines(1)
+                if (this.vm.updatedBids.length > 0) {
+                  Text(`${this.vm.updatedBids.length}`)
+                    .fontSize(10)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor('#FFFFFF')
+                    .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                    .backgroundColor('#EF4444')
+                    .borderRadius(8)
+                    .maxLines(1)
+                }
+              }
+              .alignItems(VerticalAlign.Center)
+              .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+              .backgroundColor(ThemeColors.SURFACE)
+              .borderRadius(12)
+              .onClick(() => {
+                this.handleCheckUpdates();
+              })
+            }
+
+            Text($r('app.string.shelf_class_manage'))
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeColors.PRIMARY)
+              .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+              .backgroundColor(ThemeColors.SURFACE)
+              .borderRadius(12)
+              .maxLines(1)
+              .onClick(() => {
+                this.vm.loadFavoriteClasses();
+                this.editingClassId = '';
+                this.editingClassName = '';
+                this.newClassName = '';
+                this.showClassManagerSheet = true;
+              })
+
+            if (this.vm.accountList.length > 0) {
+              Text(this.vm.isBatchMode
+                ? $r('app.string.shelf_batch_done')
+                : $r('app.string.shelf_batch_manage'))
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.vm.isBatchMode ? ThemeColors.BG : ThemeColors.TEXT_STRONG)
+                .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                .backgroundColor(this.vm.isBatchMode ? ThemeColors.PRIMARY : ThemeColors.SURFACE)
+                .borderRadius(12)
+                .maxLines(1)
+                .onClick(() => {
+                  if (this.vm.isBatchMode) {
+                    this.closeBatchMode();
+                  } else {
+                    this.vm.enterBatchMode();
+                  }
+                })
+            }
+          }
+          .alignItems(VerticalAlign.Center)
+          .flexShrink(0)
+        }
+      }
+      .width('100%')
+      .height(this.inSubPage ? 44 : this.statusBarHeight + 52)
+      .alignItems(VerticalAlign.Center)
+      .padding({
+        left: 16,
+        right: 16,
+        top: this.inSubPage ? 0 : this.statusBarHeight
+      })
+
+      // 第 2 行：纯分类筛选胶囊行（严格左对齐，默认仅保留「全部」及自定义分类）
+      if (!this.vm.accountNeedsLogin) {
+        Scroll() {
+          Row({ space: 6 }) {
+            this.ClassChip(
+              FAVORITE_CLASS_ALL,
+              this.lm.getString($r('app.string.shelf_class_all'), '全部')
+            )
+            ForEach(this.vm.favoriteClasses, (cls: FavoriteClass) => {
+              this.ClassChip(cls.id, cls.name)
+            }, (cls: FavoriteClass) => `${cls.id}:${cls.name}`)
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .width('100%')
+        .align(Alignment.Start)
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      }
+    }
+    .width('100%')
+    .padding({ bottom: 8 })
+    .bindSheet(this.showClassManagerSheet!!, this.ClassManagerSheet(), {
+      height: SheetSize.MEDIUM,
+      showClose: true,
+      title: { title: this.lm.getString($r('app.string.shelf_class_manage'), '管理分类') }
+    })
+  }
+
+  @Builder
+  ClassChip(id: string, label: string) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.vm.activeClassId === id ? FontWeight.Bold : FontWeight.Normal)
+      .fontColor(this.vm.activeClassId === id ? ThemeColors.BG : ThemeColors.TEXT_SECONDARY)
+      .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+      .backgroundColor(this.vm.activeClassId === id ? ThemeColors.PRIMARY : ThemeColors.SURFACE)
+      .borderRadius(14)
+      .maxLines(1)
+      .onClick(() => {
+        this.closeMoveSheetIfOpen();
+        this.vm.selectFavoriteClass(id);
+      })
+  }
+
+  @Builder
+  ClassManagerSheet() {
+    Column({ space: 12 }) {
+      // 新建分类输入行
+      Row({ space: 8 }) {
+        TextInput({
+          text: this.newClassName,
+          placeholder: this.lm.getString($r('app.string.shelf_class_new_placeholder'), '输入新分类名称')
+        })
+          .layoutWeight(1)
+          .height(40)
+          .onChange((val: string) => {
+            this.newClassName = val;
+          })
+        Button($r('app.string.shelf_class_create'))
+          .height(40)
+          .enabled(!this.vm.classOperating && this.newClassName.trim() !== '')
+          .onClick(() => {
+            const name: string = this.newClassName.trim();
+            if (name === '') {
+              return;
+            }
+            this.vm.addFavoriteClass(name).then((ok: boolean) => {
+              if (ok) {
+                this.newClassName = '';
+                this.showToast(this.lm.getString($r('app.string.shelf_class_created'), '分类已创建'));
+              } else {
+                this.showToast(this.lm.getString($r('app.string.shelf_op_failed'), '操作失败，请稍后重试'));
+              }
+            });
+          })
+      }
+      .width('100%')
+
+      if (this.vm.favoriteClasses.length === 0) {
+        Text($r('app.string.shelf_class_empty'))
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.TEXT_SECONDARY)
+          .padding({ top: 24 })
+      } else {
+        List({ space: 8 }) {
+          ForEach(this.vm.favoriteClasses, (cls: FavoriteClass) => {
+            ListItem() {
+              if (this.editingClassId === cls.id) {
+                Row({ space: 8 }) {
+                  TextInput({ text: this.editingClassName })
+                    .layoutWeight(1)
+                    .height(36)
+                    .onChange((val: string) => {
+                      this.editingClassName = val;
+                    })
+                  Button($r('app.string.common_save'))
+                    .height(34)
+                    .fontSize(12)
+                    .enabled(!this.vm.classOperating && this.editingClassName.trim() !== '')
+                    .onClick(() => {
+                      const nextName: string = this.editingClassName.trim();
+                      this.vm.renameFavoriteClass(cls.id, nextName).then((ok: boolean) => {
+                        if (ok) {
+                          this.editingClassId = '';
+                          this.editingClassName = '';
+                          this.showToast(this.lm.getString($r('app.string.shelf_class_renamed'), '分类已重命名'));
+                        } else {
+                          this.showToast(this.lm.getString($r('app.string.shelf_op_failed'), '操作失败，请稍后重试'));
+                        }
+                      });
+                    })
+                  Button($r('app.string.common_cancel'))
+                    .height(34)
+                    .fontSize(12)
+                    .backgroundColor(ThemeColors.SURFACE)
+                    .fontColor(ThemeColors.TEXT_STRONG)
+                    .onClick(() => {
+                      this.editingClassId = '';
+                      this.editingClassName = '';
+                    })
+                }
+                .width('100%')
+                .padding(8)
+                .borderRadius(12)
+                .backgroundColor(ThemeColors.CARD)
+              } else {
+                Row({ space: 8 }) {
+                  Text(cls.name)
+                    .fontSize(14)
+                    .fontColor(ThemeColors.TEXT_STRONG)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text($r('app.string.shelf_class_rename'))
+                    .fontSize(12)
+                    .fontColor(ThemeColors.PRIMARY)
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .onClick(() => {
+                      this.editingClassId = cls.id;
+                      this.editingClassName = cls.name;
+                    })
+                  Text($r('app.string.shelf_action_delete'))
+                    .fontSize(12)
+                    .fontColor(ThemeColors.ERROR)
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .onClick(() => {
+                      this.confirmDeleteClass(cls);
+                    })
+                }
+                .width('100%')
+                .padding({ left: 12, right: 8, top: 10, bottom: 10 })
+                .borderRadius(12)
+                .backgroundColor(ThemeColors.CARD)
+              }
+            }
+          }, (cls: FavoriteClass) => `${cls.id}:${cls.name}`)
+        }
         .width('100%')
         .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .onReachEnd(() => {
-          this.vm.loadMoreAccount();
-        })
       }
-      .onRefreshing(() => {
-        this.doRefresh();
-      })
-      .layoutWeight(1)
-      .width('100%')
     }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 20 })
+  }
+
+  @Builder
+  MoveClassSheet() {
+    Column({ space: 8 }) {
+      List({ space: 8 }) {
+        ListItem() {
+          Row() {
+            Text($r('app.string.shelf_class_default'))
+              .fontSize(15)
+              .fontColor(ThemeColors.TEXT_STRONG)
+              .layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(14)
+              .fontColor([ThemeColors.TEXT_MUTED])
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .borderRadius(12)
+          .backgroundColor(ThemeColors.CARD)
+          .onClick(() => {
+            this.handleBatchMove(FAVORITE_CLASS_DEFAULT);
+          })
+        }
+
+        ForEach(this.vm.favoriteClasses, (cls: FavoriteClass) => {
+          ListItem() {
+            Row() {
+              Text(cls.name)
+                .fontSize(15)
+                .fontColor(ThemeColors.TEXT_STRONG)
+                .layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(14)
+                .fontColor([ThemeColors.TEXT_MUTED])
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+            .borderRadius(12)
+            .backgroundColor(ThemeColors.CARD)
+            .onClick(() => {
+              this.handleBatchMove(cls.id);
+            })
+          }
+        }, (cls: FavoriteClass) => cls.id)
+      }
+      .width('100%')
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 20 })
+  }
+
+  @Builder
+  BatchActionBar() {
+    Row({ space: 8 }) {
+      Text(this.vm.selectedBids.length === this.vm.accountList.length && this.vm.accountList.length > 0
+        ? $r('app.string.shelf_batch_deselect_all')
+        : $r('app.string.shelf_batch_select_all'))
+        .fontSize(13)
+        .fontColor(ThemeColors.PRIMARY)
+        .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+        .onClick(() => {
+          if (this.vm.selectedBids.length === this.vm.accountList.length) {
+            this.vm.clearSelection();
+          } else {
+            this.vm.selectAllCurrent();
+          }
+        })
+
+      Text(this.lm.getString(
+        $r('app.string.shelf_batch_selected_fmt'),
+        '已选 %d',
+        this.vm.selectedBids.length
+      ))
+        .fontSize(12)
+        .fontColor(ThemeColors.TEXT_SECONDARY)
+
+      Blank()
+
+      Button($r('app.string.shelf_batch_move'))
+        .height(34)
+        .fontSize(12)
+        .enabled(!this.vm.batchOperating && this.vm.selectedBids.length > 0)
+        .backgroundColor(ThemeColors.SURFACE)
+        .fontColor(ThemeColors.TEXT_STRONG)
+        .onClick(() => {
+          this.vm.loadFavoriteClasses();
+          this.showMoveClassSheet = true;
+        })
+
+      Button($r('app.string.shelf_action_delete'))
+        .height(34)
+        .fontSize(12)
+        .enabled(!this.vm.batchOperating && this.vm.selectedBids.length > 0)
+        .backgroundColor(ThemeColors.ERROR)
+        .fontColor('#FFFFFF')
+        .onClick(() => {
+          this.confirmBatchDelete();
+        })
+    }
+    .width('100%')
+    .padding({
+      left: 12,
+      right: 12,
+      top: 10,
+      bottom: 10 + this.navEndInset()
+    })
+    .backgroundColor(ThemeColors.CARD)
+    .border({ width: { top: 1 }, color: ThemeColors.SURFACE })
+    .bindSheet(this.showMoveClassSheet!!, this.MoveClassSheet(), {
+      height: SheetSize.MEDIUM,
+      showClose: true,
+      title: { title: this.lm.getString($r('app.string.shelf_batch_move_title'), '移动到分类') }
+    })
+  }
+
+  @Builder
+  AccountContent() {
+    Column({ space: 0 }) {
+      this.AccountToolbar()
+
+      if (this.vm.accountLoading && this.vm.accountList.length === 0) {
+        LoadingState()
+      } else if (this.vm.accountNeedsLogin) {
+        this.LoginPrompt()
+      } else if (this.vm.accountError !== '' && this.vm.accountList.length === 0) {
+        this.ErrorPrompt(this.vm.accountError)
+      } else if (this.vm.accountList.length === 0) {
+        EmptyState({
+          icon: $r('sys.symbol.bookmark'),
+          title: this.lm.getString($r('app.string.shelf_account_empty_title'), '账号暂无收藏'),
+          message: this.lm.getString($r('app.string.shelf_account_empty_msg'), '在 NoyAcg 网站收藏的漫画会显示在这里')
+        })
+      } else {
+        Refresh({ refreshing: this.refreshing!! }) {
+          Grid() {
+            LazyForEach(this.vm.accountDataSource, (item: Comic, index: number) => {
+              GridItem() {
+                ComicCardView({
+                  comic: item,
+                  coverHeight: this.coverHeight,
+                  hasUpdate: this.vm.hasChapterUpdate(item.id),
+                  selectable: this.vm.isBatchMode,
+                  selected: this.vm.isBidSelected(item.id),
+                  onCardClick: (): void => {
+                    if (this.vm.isBatchMode) {
+                      this.vm.toggleSelectBid(item.id);
+                    } else {
+                      this.pageStack.pushPathByName('ComicDetail', item.id);
+                    }
+                  }
+                })
+              }
+              .onAppear(() => {
+                prefetchComicsAround(this.vm.accountList, index, 'shelf_account');
+              })
+            }, (item: Comic) => `${item.id}_${this.vm.isBatchMode ? 1 : 0}_${this.vm.isBidSelected(item.id) ? 1 : 0}_${this.vm.hasChapterUpdate(item.id) ? 1 : 0}`)
+          }
+          .columnsTemplate(this.layout.gridColumnsTemplate)
+          .columnsGap(this.layout.gridGapVp)
+          .rowsGap(this.layout.gridGapVp)
+          .cachedCount(ThemeDims.LIST_CACHED_COUNT)
+          .padding({ left: this.layout.pagePaddingVp, right: this.layout.pagePaddingVp, top: 4, bottom: 12 })
+          .contentEndOffset(this.vm.isBatchMode ? 12 : this.navEndInset())
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Off)
+          .onReachEnd(() => {
+            this.vm.loadMoreAccount();
+          })
+        }
+        .onRefreshing(() => {
+          this.doRefresh();
+        })
+        .layoutWeight(1)
+        .width('100%')
+      }
+
+      if (this.vm.isBatchMode && !this.vm.accountNeedsLogin) {
+        this.BatchActionBar()
+      }
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
@@ -325,41 +781,5 @@ export struct ShelfComponent {
     .layoutWeight(1)
     .justifyContent(FlexAlign.Center)
     .padding(24)
-  }
-
-  // ==================== 本地收藏 ====================
-
-  @Builder
-  LocalContent() {
-    if (this.vm.isLoading && this.vm.favoriteList.length === 0) {
-      LoadingState()
-    } else if (this.vm.favoriteList.length === 0) {
-      EmptyState({
-        icon: $r('sys.symbol.bookshelf'),
-        title: this.lm.getString($r('app.string.shelf_local_empty_title'), '本地暂无收藏'),
-        message: this.lm.getString($r('app.string.shelf_local_empty_msg'), '在详情页点亮星标，即可加入本地收藏')
-      })
-    } else {
-      Grid() {
-        LazyForEach(this.vm.shelfDataSource, (item: Comic, index: number) => {
-          GridItem() {
-            ComicCardView({ comic: item, coverHeight: this.coverHeight })
-          }
-          .onAppear(() => {
-            prefetchComicsAround(this.vm.favoriteList, index, 'shelf_local');
-          })
-        }, (item: Comic) => item.id)
-      }
-      .columnsTemplate(this.layout.gridColumnsTemplate)
-      .columnsGap(this.layout.gridGapVp)
-      .rowsGap(this.layout.gridGapVp)
-      .cachedCount(ThemeDims.LIST_CACHED_COUNT)
-      .padding({ left: this.layout.pagePaddingVp, right: this.layout.pagePaddingVp, top: 4, bottom: 12 })
-      // Phase 15-R2：末尾留白与悬浮栏同源（侧栏形态只留系统避让）
-      .contentEndOffset(this.navEndInset())
-      .width('100%')
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-    }
   }
 }

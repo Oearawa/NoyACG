@@ -62,7 +62,7 @@ export default function comicDetailViewModelTest() {
       source = new StubDetailSource();
       store = new InMemoryReadingStore();
       favPort = new StubAccountFavPort();
-      vm = new ComicDetailViewModel(source, store, undefined, favPort);
+      vm = new ComicDetailViewModel(source, store, undefined, favPort, undefined, (): boolean => true);
       source.detail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
     });
 
@@ -301,19 +301,16 @@ export default function comicDetailViewModelTest() {
       expect(favPort.toggleCalls[0]).assertEqual('900201'); // 契约：表单参数名为 bid
     });
 
-    it('favoriteSuccessSyncsFromServer', 0, async () => {
+    it('favoriteSuccessTrustsTargetState', 0, async () => {
       await vm.loadDetail('900201');
       await vm.toggleFavorite();
-      // 成功：乐观取反 + /get 校准（stub 收藏列表不含 900201 → 校准为未收藏）
+      // toggle 返回 ok 后直接采信目标态 true（不受第 1 页是否包含影响）
       expect(favPort.toggleCalls.length).assertEqual(1);
+      expect(favPort.getCalls).assertEqual(0);
+      expect(vm.isFavorite).assertTrue();
+      // 再次切换为未收藏
+      await vm.toggleFavorite();
       expect(vm.isFavorite).assertFalse();
-      // 服务端已收藏时校准为 true
-      const fav2: StubAccountFavPort = new StubAccountFavPort();
-      fav2.favoriteIds = ['900201'];
-      const vm2: ComicDetailViewModel = new ComicDetailViewModel(source, store, undefined, fav2);
-      await vm2.loadDetail('900201');
-      await vm2.toggleFavorite();
-      expect(vm2.isFavorite).assertTrue();
     });
 
     it('favoriteNetworkFailureRollsBack', 0, async () => {
@@ -332,15 +329,16 @@ export default function comicDetailViewModelTest() {
       expect(vm.favoriteNotice.indexOf('登录') >= 0).assertTrue();
     });
 
-    it('favoriteRollbackRefetchFailureRestoresPrevious', 0, async () => {
+    it('favoriteRollbackRestoresPrevious', 0, async () => {
+      const favDetail: ComicDetail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
+      favDetail.favorited = true;
+      source.detail = favDetail;
       await vm.loadDetail('900201');
-      favPort.favoriteIds = ['900201']; // 服务端已收藏 → 初始显示 true
-      await vm.resyncFavoriteOnReentry();
       expect(vm.isFavorite).assertTrue();
       favPort.toggleError = new HttpError(-1, '写失败');
       favPort.getError = new HttpError(-1, '校准也失败');
       await vm.toggleFavorite();
-      expect(vm.isFavorite).assertTrue(); // /get 失败 → 回滚到操作前 true
+      expect(vm.isFavorite).assertTrue(); // 失败直接回滚到操作前 true
       expect(vm.favoriteNotice.indexOf('失败') >= 0).assertTrue();
     });
 
@@ -353,21 +351,23 @@ export default function comicDetailViewModelTest() {
       expect(favPort.toggleCalls.length).assertEqual(1); // 在途期间忽略第二次点击
     });
 
-    it('favoriteSyncOnReentryMatchesServer', 0, async () => {
+    it('favoriteSyncOnReentryUsesAuthoritativeDetail', 0, async () => {
       await vm.loadDetail('900201');
-      // 详情 F=false → 初始 false；服务端此后已收藏 → 重新进入校准为 true
-      favPort.favoriteIds = ['900201'];
+      // 详情 F=false → 初始 false；服务端权威详情变为 true → 重新进入校准为 true
+      const updatedDetail: ComicDetail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
+      updatedDetail.favorited = true;
+      source.detail = updatedDetail;
       await vm.resyncFavoriteOnReentry();
       expect(vm.isFavorite).assertTrue();
     });
 
-    it('favoriteLocalMirrorFailureIsIgnored', 0, async () => {
-      store.favorite = true; // 本地库初始已收藏 → 与远端(未收藏)不一致，触发镜像写入
-      store.failOnFavorite = true; // 镜像写入失败：不阻断 toggle 成功
+    it('favoriteDoesNotReadOrWriteLocalStore', 0, async () => {
+      store.favorite = true; // 本地库有旧脏数据
+      store.failOnFavorite = true; // 若仍写本地将抛错
       await vm.loadDetail('900201');
-      expect(vm.isFavorite).assertFalse(); // 详情 F=false → 星标以服务端为准
+      expect(vm.isFavorite).assertFalse(); // 完全忽略本地旧值
       await vm.toggleFavorite();
-      expect(vm.isFavorite).assertFalse(); // 远端成功 + /get 校准（stub 无该 id）
+      expect(vm.isFavorite).assertTrue(); // 以远端切换成功结果为准
       expect(favPort.toggleCalls.length).assertEqual(1);
     });
 

@@ -110,7 +110,7 @@
     },
     {
       "name": "menu_shelf_desc",
-      "value": "帳號收藏與本地書架管理"
+      "value": "帳號收藏與分類管理"
     },
     {
       "name": "menu_history",
@@ -698,7 +698,7 @@
     },
     {
       "name": "home_section_quality",
-      "value": "高質榜"
+      "value": "高品質榜"
     },
     {
       "name": "blocked_scope_local",
@@ -982,19 +982,7 @@
     },
     {
       "name": "shelf_count_account",
-      "value": "帳號 %d 部"
-    },
-    {
-      "name": "shelf_count_local",
-      "value": "本地 %d 部"
-    },
-    {
-      "name": "shelf_seg_account",
-      "value": "帳號收藏"
-    },
-    {
-      "name": "shelf_seg_local",
-      "value": "本地收藏"
+      "value": "%d 部"
     },
     {
       "name": "shelf_account_empty_title",
@@ -1007,14 +995,6 @@
     {
       "name": "shelf_account_login_prompt",
       "value": "登入後可查看帳號收藏"
-    },
-    {
-      "name": "shelf_local_empty_title",
-      "value": "本地暫無收藏"
-    },
-    {
-      "name": "shelf_local_empty_msg",
-      "value": "在詳情頁點亮星標，即可加入本地收藏"
     },
     {
       "name": "common_go_login",
@@ -2307,6 +2287,358 @@
     {
       "name": "reader_page_turn_animation",
       "value": "翻頁動畫"
+    },
+    {
+      "name": "common_save",
+      "value": "儲存"
+    },
+    {
+      "name": "shelf_class_all",
+      "value": "全部"
+    },
+    {
+      "name": "shelf_class_default",
+      "value": "未分類"
+    },
+    {
+      "name": "shelf_class_manage",
+      "value": "管理分類"
+    },
+    {
+      "name": "shelf_class_create",
+      "value": "新增"
+    },
+    {
+      "name": "shelf_class_rename",
+      "value": "重新命名"
+    },
+    {
+      "name": "shelf_class_new_placeholder",
+      "value": "輸入新分類名稱"
+    },
+    {
+      "name": "shelf_class_empty",
+      "value": "尚無自訂分類"
+    },
+    {
+      "name": "shelf_class_created",
+      "value": "分類已建立"
+    },
+    {
+      "name": "shelf_class_renamed",
+      "value": "分類已重新命名"
+    },
+    {
+      "name": "shelf_class_deleted",
+      "value": "分類已刪除"
+    },
+    {
+      "name": "shelf_class_delete_title",
+      "value": "刪除分類"
+    },
+    {
+      "name": "shelf_class_delete_confirm_fmt",
+      "value": "確定刪除分類「%s」嗎？"
+    },
+    {
+      "name": "shelf_action_delete",
+      "value": "刪除"
+    },
+    {
+      "name": "shelf_op_failed",
+      "value": "操作失敗，請稍後重試"
+    },
+    {
+      "name": "shelf_check_updates",
+      "value": "檢查更新"
+    },
+    {
+      "name": "shelf_checking_updates",
+      "value": "檢查中..."
+    },
+    {
+      "name": "shelf_updates_badge_fmt",
+      "value": "%d 部有更新"
+    },
+    {
+      "name": "shelf_updates_found_fmt",
+      "value": "發現 %d 部作品有新章節"
+    },
+    {
+      "name": "shelf_updates_none",
+      "value": "尚無新章節更新"
+    },
+    {
+      "name": "shelf_batch_manage",
+      "value": "批次管理"
+    },
+    {
+      "name": "shelf_batch_done",
+      "value": "完成"
+    },
+    {
+      "name": "shelf_batch_select_all",
+      "value": "全選"
+    },
+    {
+      "name": "shelf_batch_deselect_all",
+      "value": "取消全選"
+    },
+    {
+      "name": "shelf_batch_selected_fmt",
+      "value": "已選 %d"
+    },
+    {
+      "name": "shelf_batch_move",
+      "value": "移動到分類"
+    },
+    {
+      "name": "shelf_batch_move_title",
+      "value": "移動到分類"
+    },
+    {
+      "name": "shelf_batch_move_done",
+      "value": "已移動到目標分類"
+    },
+    {
+      "name": "shelf_batch_delete_title",
+      "value": "批次刪除收藏"
+    },
+    {
+      "name": "shelf_batch_delete_confirm_fmt",
+      "value": "確定刪除選中的 %d 部收藏嗎？"
+    },
+    {
+      "name": "shelf_batch_delete_done",
+      "value": "已刪除選中收藏"
+    },
+    {
+      "name": "detail_pick_fav_class",
+      "value": "選擇收藏分類"
+    },
+    {
+      "name": "detail_fav_class_saved",
+      "value": "已更新收藏分類"
+    },
+    {
+      "name": "detail_cloud_progress_synced",
+      "value": "雲端進度"
+    },
+    {
+      "name": "history_tab_local",
+      "value": "本機紀錄"
+    },
+    {
+      "name": "history_tab_cloud",
+      "value": "雲端歷史"
+    },
+    {
+      "name": "history_cloud_login_prompt",
+      "value": "登入後可檢視雲端瀏覽歷史"
+    },
+    {
+      "name": "history_cloud_empty",
+      "value": "尚無雲端瀏覽歷史"
+    },
+    {
+      "name": "history_cloud_clear_title",
+      "value": "清空雲端歷史"
+    },
+    {
+      "name": "history_cloud_clear_msg",
+      "value": "此操作無法復原，將刪除帳號下的全部雲端瀏覽紀錄。"
+    },
+    {
+      "name": "history_cloud_cleared",
+      "value": "已清空雲端歷史"
+    },
+    {
+      "name": "detail_fav_login_required",
+      "value": "登入已失效，請重新登入"
+    },
+    {
+      "name": "detail_fav_moved_to_class",
+      "value": "已移動到指定分類"
+    },
+    {
+      "name": "detail_fav_added_to_class",
+      "value": "已加入指定分類"
+    },
+    {
+      "name": "detail_fav_login_not_saved",
+      "value": "登入已失效，收藏未儲存"
+    },
+    {
+      "name": "detail_fav_class_save_failed_fmt",
+      "value": "分類儲存失敗: %s"
+    },
+    {
+      "name": "message_kind_push",
+      "value": "更新推送"
+    },
+    {
+      "name": "message_push_empty",
+      "value": "尚無作品更新推送"
+    },
+    {
+      "name": "message_push_title_fallback",
+      "value": "收藏作品 #%s"
+    },
+    {
+      "name": "message_push_updated_id_fmt",
+      "value": "有新章節更新 (#%s)"
+    },
+    {
+      "name": "message_push_updated",
+      "value": "有新章節更新"
+    },
+    {
+      "name": "home_section_random",
+      "value": "隨機推薦"
+    },
+    {
+      "name": "home_random_refresh",
+      "value": "換一批"
+    },
+    {
+      "name": "home_random_load_failed",
+      "value": "隨機推薦載入失敗"
+    },
+    {
+      "name": "profile_uploading_asset",
+      "value": "正在上傳圖片..."
+    },
+    {
+      "name": "profile_avatar_updated",
+      "value": "頭像已更新"
+    },
+    {
+      "name": "profile_bg_updated",
+      "value": "背景圖已更新"
+    },
+    {
+      "name": "profile_upload_failed",
+      "value": "上傳失敗，請稍後重試"
+    },
+    {
+      "name": "profile_badge_worn",
+      "value": "已配戴徽章"
+    },
+    {
+      "name": "profile_badge_removed",
+      "value": "已取消配戴"
+    },
+    {
+      "name": "profile_badge_failed",
+      "value": "徽章切換失敗，請稍後重試"
+    },
+    {
+      "name": "profile_badge_manage",
+      "value": "徽章配戴"
+    },
+    {
+      "name": "profile_badge_empty",
+      "value": "尚無可用徽章"
+    },
+    {
+      "name": "profile_badge_status_worn",
+      "value": "已配戴"
+    },
+    {
+      "name": "profile_badge_status_wear",
+      "value": "配戴"
+    },
+    {
+      "name": "profile_points_fmt",
+      "value": "積分 %s"
+    },
+    {
+      "name": "profile_asset_sheet_title",
+      "value": "裝扮設定"
+    },
+    {
+      "name": "profile_change_avatar",
+      "value": "更換頭像"
+    },
+    {
+      "name": "profile_change_bg",
+      "value": "更換主頁背景"
+    },
+    {
+      "name": "store_title",
+      "value": "積分商店"
+    },
+    {
+      "name": "store_login_required",
+      "value": "登入後可檢視積分與兌換商品"
+    },
+    {
+      "name": "store_current_points",
+      "value": "目前積分"
+    },
+    {
+      "name": "store_tab_shop",
+      "value": "積分商店"
+    },
+    {
+      "name": "store_tab_records",
+      "value": "積分流水"
+    },
+    {
+      "name": "store_empty",
+      "value": "尚無可兌換商品"
+    },
+    {
+      "name": "store_price_fmt",
+      "value": "%s 積分"
+    },
+    {
+      "name": "store_stock_fmt",
+      "value": "剩餘 %d"
+    },
+    {
+      "name": "store_action_buy",
+      "value": "兌換"
+    },
+    {
+      "name": "store_buy_confirm_title",
+      "value": "確認兌換"
+    },
+    {
+      "name": "store_buy_confirm_msg_fmt",
+      "value": "確認消耗 %1$s 積分兌換「%2$s」嗎？兌換後無法復原。"
+    },
+    {
+      "name": "store_buy_success",
+      "value": "兌換成功"
+    },
+    {
+      "name": "store_buy_insufficient",
+      "value": "積分不足"
+    },
+    {
+      "name": "store_buy_not_found",
+      "value": "商品不存在或已下架"
+    },
+    {
+      "name": "store_buy_failed",
+      "value": "兌換失敗，請稍後重試"
+    },
+    {
+      "name": "store_records_empty",
+      "value": "尚無積分流水"
+    },
+    {
+      "name": "store_record_default_comment",
+      "value": "積分變動"
+    },
+    {
+      "name": "menu_points_store",
+      "value": "積分商店"
+    },
+    {
+      "name": "menu_points_store_desc",
+      "value": "積分明細與商品兌換"
     }
   ]
 }

@@ -70,6 +70,28 @@ export function isUnreadPollDue(
   return nowMs - lastPollMs >= minIntervalMs;
 }
 
+/** 合并消息未读数与追更推送未读数（对齐 UserViewModel.unreadTotal 口径） */
+export function mergeCommunityUnreadCount(msgAll: number, unreadPushCount: number): number {
+  const safeMsg: number = Number.isFinite(msgAll) && msgAll > 0 ? Math.floor(msgAll) : 0;
+  const safePush: number = Number.isFinite(unreadPushCount) && unreadPushCount > 0 ? Math.floor(unreadPushCount) : 0;
+  return safeMsg + safePush;
+}
+
+/** 拉取社区顶栏铃铛未读总数：追更推送失败时静默降级为 0，不阻断原有消息计数 */
+export async function resolveCommunityUnreadTotal(
+  fetchMsgAll: () => Promise<number>,
+  fetchUnreadPushCount: () => Promise<number>
+): Promise<number> {
+  const msgAll: number = await fetchMsgAll();
+  let pushCount: number = 0;
+  try {
+    pushCount = await fetchUnreadPushCount();
+  } catch (_e) {
+    pushCount = 0;
+  }
+  return mergeCommunityUnreadCount(msgAll, pushCount);
+}
+
 export interface LikeToggleState {
   is_like: boolean;
   like: number;

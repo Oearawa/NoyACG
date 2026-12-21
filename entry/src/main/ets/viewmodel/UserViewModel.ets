@@ -16,6 +16,7 @@ import { AuthRequiredError } from '../api/ApiErrors';
 import { HttpError } from '../api/HttpManager';
 import { LocalizationManager } from '../utils/LocalizationManager';
 import {
+  PushNoticeItem,
   SignInRecordResult,
   SignInResult,
   badgeImageOrigin,
@@ -36,6 +37,8 @@ export class UserViewModel {
   @Trace allBadges: UserBadge[] = [];
   /** 未读消息计数 */
   @Trace unread: MessageCount = new MessageCount();
+  /** 未读追更推送计数（Phase 16C） */
+  @Trace unreadPushCount: number = 0;
   /** 加载中 */
   @Trace loading: boolean = false;
   /** 错误信息（空 = 无） */
@@ -50,6 +53,12 @@ export class UserViewModel {
   @Trace signInContinuous: number = 0;
   /** 最近一次签到反馈提示文案 */
   @Trace signInToast: string = '';
+  /** 正在切换徽章佩戴状态（防抖） */
+  @Trace badgeToggling: boolean = false;
+  /** 正在上传头像或背景图（防抖） */
+  @Trace uploadingAsset: boolean = false;
+  /** 装扮/徽章操作反馈 */
+  @Trace assetNotice: string = '';
 
   private repo: UserRepository;
   private disposed: boolean = false;
@@ -58,9 +67,9 @@ export class UserViewModel {
     this.repo = repo ?? new UserRepository();
   }
 
-  /** 未读总数（驱动抽屉角标） */
+  /** 未读总数（驱动消息中心角标：合并消息计数与未读推送数） */
   get unreadTotal(): number {
-    return this.unread.all;
+    return this.unread.all + this.unreadPushCount;
   }
 
   /**
@@ -96,7 +105,7 @@ export class UserViewModel {
         Logger.warn(TAG, `徽章加载失败(忽略): ${(e as Error).message}`);
       }
 
-      // 未读计数：失败不阻断
+      // 未读计数与未读推送：失败各自静默降级不阻断资料展示
       try {
         this.unread = await this.repo.fetchMessageCount();
       } catch (e) {
@@ -104,6 +113,15 @@ export class UserViewModel {
           throw e;
         }
         Logger.warn(TAG, `未读计数加载失败(忽略): ${(e as Error).message}`);
+      }
+      try {
+        const unreadPush: PushNoticeItem[] = await this.repo.fetchUnreadPush();
+        this.unreadPushCount = unreadPush.length;
+      } catch (e) {
+        if (e instanceof AuthRequiredError) {
+          throw e;
+        }
+        Logger.debug(TAG, `未读推送加载失败(静默降级): ${(e as Error).message}`);
       }
 
       // 同步本地与服务端今日签到状态（失败不阻断资料展示）
@@ -154,6 +172,15 @@ export class UserViewModel {
     } catch (e) {
       // 未读刷新失败静默：不打断抽屉其它内容
       Logger.debug(TAG, `未读计数刷新失败: ${(e as Error).message}`);
+    }
+    try {
+      const unreadPush: PushNoticeItem[] = await this.repo.fetchUnreadPush();
+      if (!this.disposed) {
+        this.unreadPushCount = unreadPush.length;
+      }
+    } catch (e) {
+      // 未读推送刷新失败静默降级，不影响原有消息计数
+      Logger.debug(TAG, `未读推送刷新失败(忽略): ${(e as Error).message}`);
     }
   }
 
@@ -215,12 +242,119 @@ export class UserViewModel {
     }
   }
 
+  /**
+   * 切换徽章佩戴/取消佩戴（Phase 16D）。
+   * 注意：服务端不校验 ID，客户端严格校验 badgeId ∈ allBadges，防止写入脏数据。
+   * 乐观更新 UI，失败回滚。
+   */
+  async toggleBadge(badgeId: string): Promise<boolean> {
+    const trimmed: string = badgeId.trim();
+    if (trimmed === '' || this.badgeToggling) {
+      return false;
+    }
+    const target: UserBadge | undefined = this.allBadges.find(
+      (b: UserBadge): boolean => b.id === trimmed
+    );
+    if (target === undefined) {
+      Logger.warn(TAG, `拒绝切换未知徽章 ID: ${trimmed}`);
+      return false;
+    }
+
+    const previous: UserBadge[] = this.badges.slice();
+    const wornIdx: number = this.badges.findIndex((b: UserBadge): boolean => b.id === trimmed);
+    if (wornIdx >= 0) {
+      this.badges = this.badges.filter((b: UserBadge): boolean => b.id !== trimmed);
+    } else {
+      this.badges = this.badges.concat([target]);
+    }
+
+    this.badgeToggling = true;
+    this.assetNotice = '';
+    try {
+      await this.repo.toggleBadgeShow(trimmed);
+      return true;
+    } catch (e) {
+      this.badges = previous; // 失败回滚
+      if (e instanceof AuthRequiredError) {
+        this.needsLogin = true;
+      }
+      this.assetNotice = (e as Error).message;
+      Logger.warn(TAG, `切换徽章佩戴失败（已回滚）: ${this.assetNotice}`);
+      return false;
+    } finally {
+      this.badgeToggling = false;
+    }
+  }
+
+  /** 判断某个徽章当前是否处于佩戴状态 */
+  isBadgeWorn(badgeId: string): boolean {
+    return this.badges.some((b: UserBadge): boolean => b.id === badgeId);
+  }
+
+  /** 上传并设置用户头像，成功后刷新 userinfo */
+  async uploadAvatar(filePath: string, contentType: string = 'image/webp'): Promise<boolean> {
+    if (this.uploadingAsset || filePath.trim() === '') {
+      return false;
+    }
+    this.uploadingAsset = true;
+    this.assetNotice = '';
+    try {
+      await this.repo.uploadAvatar(filePath, contentType);
+      await this.refreshUserProfileOnly();
+      return true;
+    } catch (e) {
+      if (e instanceof AuthRequiredError) {
+        this.needsLogin = true;
+      }
+      this.assetNotice = (e as Error).message;
+      Logger.warn(TAG, `上传头像失败: ${this.assetNotice}`);
+      return false;
+    } finally {
+      this.uploadingAsset = false;
+    }
+  }
+
+  /** 上传并设置主页背景图，成功后刷新 userinfo */
+  async uploadBackground(filePath: string, contentType: string = 'image/webp'): Promise<boolean> {
+    if (this.uploadingAsset || filePath.trim() === '') {
+      return false;
+    }
+    this.uploadingAsset = true;
+    this.assetNotice = '';
+    try {
+      await this.repo.uploadBackground(filePath, contentType);
+      await this.refreshUserProfileOnly();
+      return true;
+    } catch (e) {
+      if (e instanceof AuthRequiredError) {
+        this.needsLogin = true;
+      }
+      this.assetNotice = (e as Error).message;
+      Logger.warn(TAG, `上传背景图失败: ${this.assetNotice}`);
+      return false;
+    } finally {
+      this.uploadingAsset = false;
+    }
+  }
+
+  private async refreshUserProfileOnly(): Promise<void> {
+    const updated: UserInfo = await this.repo.fetchUserInfo();
+    const origin: string = badgeImageOrigin(this.allBadges);
+    if (origin !== '') {
+      rebaseUserAssets(updated, origin);
+    }
+    if (!this.disposed) {
+      this.userInfo = updated;
+    }
+  }
+
   /** 清空用户相关状态（登出 / 会话失效时调用） */
   clearData(): void {
     this.userInfo = null;
     this.badges = [];
     this.allBadges = [];
     this.unread = new MessageCount();
+    this.unreadPushCount = 0;
     this.signedInToday = false;
     this.signInContinuous = 0;
     this.signInToast = '';

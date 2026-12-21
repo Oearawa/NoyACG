@@ -16,6 +16,8 @@
 export const MSG_TYPE_REPLY: string = 'reply';
 export const MSG_TYPE_COMMUNITY_REPLY: string = 'community_reply';
 export const MSG_TYPE_SYSMSG: string = 'sysmsg';
+/** 追更推送通知（Phase 16C：GET /api/v4/push） */
+export const MSG_TYPE_PUSH: string = 'push';
 
 @ObservedV2
 export class MessageCount {

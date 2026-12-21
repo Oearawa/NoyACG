@@ -18,12 +18,33 @@ import { ComicBadgeOverlay } from './ComicBadgeOverlay';
 import { COVER_ASPECT_RATIO } from '../responsive/LayoutPolicy';
 import { cardPressOpacity, cardPressScale, cardSpringCurve } from '../utils/SpringMotion';
 
+/** 卡片点击行为判定（纯函数，可单测）：批量模式下严格执行选择且禁止跳转详情页 */
+export type ComicCardClickAction = 'select' | 'custom' | 'detail';
+
+export function resolveComicCardClickAction(selectable: boolean, hasCustomClick: boolean): ComicCardClickAction {
+  if (selectable) {
+    return 'select';
+  }
+  if (hasCustomClick) {
+    return 'custom';
+  }
+  return 'detail';
+}
+
 @ComponentV2
 export struct ComicCardView {
   /** 卡片数据 */
   @Require @Param comic: Comic;
   /** 兼容历史入参（封面实际高度由标准 3:4 比例自然撑开） */
   @Param coverHeight: number = 0;
+  /** 是否展示章节更新角标/红点（书架追更检测） */
+  @Param hasUpdate: boolean = false;
+  /** 是否处于批量选择模式 */
+  @Param selectable: boolean = false;
+  /** 批量选择模式下是否已选中 */
+  @Param selected: boolean = false;
+  /** 自定义点击回调（传入时替代默认跳转详情，用于批量多选） */
+  @Event onCardClick?: () => void;
   /** 全局路由栈：与 Index 的 @Provider('pageStack') 配对 */
   @Consumer('pageStack') pageStack: NavPathStack = new NavPathStack();
   @Local private isPressed: boolean = false;
@@ -69,16 +90,56 @@ export struct ComicCardView {
         MangaImage({ imageUrl: this.comic.cover, coverFill: true })
           .width('100%')
           .height('100%')
+          .hitTestBehavior(HitTestMode.None)
         ComicBadgeOverlay({
           isCompleted: this.comic.isCompleted,
           tags: this.comic.ptag
         })
+        if (this.hasUpdate && !this.selectable) {
+          Row() {
+            Circle({ width: 10, height: 10 })
+              .fill('#EF4444')
+              .stroke('#FFFFFF')
+              .strokeWidth(1.5)
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.End)
+          .padding({ top: 6, right: 6 })
+          .hitTestBehavior(HitTestMode.None)
+        }
+        if (this.selectable) {
+          Row() {
+            Column() {
+              if (this.selected) {
+                SymbolGlyph($r('sys.symbol.checkmark'))
+                  .fontSize(13)
+                  .fontColor(['#FFFFFF'])
+                  .fontWeight(FontWeight.Bold)
+              }
+            }
+            .width(22)
+            .height(22)
+            .borderRadius(11)
+            .backgroundColor(this.selected ? ThemeColors.PRIMARY : '#80000000')
+            .border({
+              width: 1.5,
+              color: this.selected ? ThemeColors.PRIMARY : '#FFFFFF'
+            })
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.End)
+          .padding({ top: 6, right: 6 })
+          .hitTestBehavior(HitTestMode.None)
+        }
       }
       .width('100%')
       .aspectRatio(COVER_ASPECT_RATIO)
       .borderRadius(8)
       .clip(true)
       .backgroundColor(ThemeColors.SURFACE)
+      .hitTestBehavior(this.selectable ? HitTestMode.None : HitTestMode.Default)
 
       // 紧贴封面的紧凑作品信息（标题 14fp Bold 最多 2 行 + 作者/星级/收藏统计 + 前 2 个核心标签胶囊）
       Column({ space: 4 }) {
@@ -156,6 +217,7 @@ export struct ComicCardView {
       .width('100%')
       .padding(8)
       .alignItems(HorizontalAlign.Start)
+      .hitTestBehavior(this.selectable ? HitTestMode.None : HitTestMode.Default)
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -163,7 +225,9 @@ export struct ComicCardView {
     .borderRadius(ThemeDims.RADIUS_CARD)
     .clip(true)
     .scale({ x: cardPressScale(this.isPressed), y: cardPressScale(this.isPressed) })
-    .opacity(cardPressOpacity(this.isPressed))
+    .opacity(this.selectable && !this.selected
+      ? (this.isPressed ? 0.70 : 0.80)
+      : cardPressOpacity(this.isPressed))
     .animation({ curve: cardSpringCurve() })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {
@@ -172,7 +236,25 @@ export struct ComicCardView {
         this.isPressed = false;
       }
     })
+    .border({
+      width: this.selectable ? (this.selected ? 2 : 1) : 0,
+      color: this.selectable
+        ? (this.selected ? ThemeColors.PRIMARY : ThemeColors.DIVIDER)
+        : Color.Transparent
+    })
     .onClick(() => {
+      const action: ComicCardClickAction =
+        resolveComicCardClickAction(this.selectable, this.onCardClick !== undefined);
+      if (action === 'select') {
+        if (this.onCardClick !== undefined) {
+          this.onCardClick();
+        }
+        return;
+      }
+      if (action === 'custom' && this.onCardClick !== undefined) {
+        this.onCardClick();
+        return;
+      }
       // 系统路由跳转：'ComicDetail' 对应 route_map.json 中注册的路由名
       this.pageStack.pushPathByName('ComicDetail', this.comic.id);
     })

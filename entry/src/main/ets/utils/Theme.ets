@@ -234,10 +234,10 @@ export class ThemeDims {
   static readonly NAV_RAIL_ITEM_HEIGHT: number = 50;
   /** 侧栏：入口项之间的固定间距 */
   static readonly NAV_RAIL_ITEM_GAP: number = 4;
-  /** 侧栏：选中胶囊圆角 */
+  /** 侧栏：选中胶囊圆角（outerRadius 20 - padding 6 = 14，严格同心） */
   static readonly NAV_RAIL_ITEM_RADIUS: number = 14;
-  /** 侧栏：栏体容器圆角 */
-  static readonly NAV_RAIL_RADIUS: number = 32;
+  /** 侧栏：栏体容器圆角（克制圆角矩形，与内部选中项严格同心） */
+  static readonly NAV_RAIL_RADIUS: number = 20;
   /** 侧栏：入口项水平内边距 */
   static readonly NAV_RAIL_ITEM_PADDING: number = 4;
   /**

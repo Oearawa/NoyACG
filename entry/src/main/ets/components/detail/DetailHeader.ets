@@ -16,6 +16,7 @@ import { MangaImage } from '../MangaImage';
 import { ThemeColors } from '../../utils/Theme';
 import { ThemeManager } from '../../utils/ThemeManager';
 import { LocalizationManager } from '../../utils/LocalizationManager';
+import { AuthManager } from '../../utils/AuthManager';
 import { buildPillImmersiveMaterial } from '../../utils/ImmersiveMaterial';
 import {
   SPATIAL_PRESS_SCALE,
@@ -39,10 +40,12 @@ export struct DetailHeader {
   @Param compactCover: boolean = false;
   @Param inCard: boolean = false;
   @Event onOpenReader: (param: ComicReaderParam | null) => void = (_p: ComicReaderParam | null): void => {};
+  @Event onOpenClassPicker: () => void = (): void => {};
   @Consumer('pageStack') pageStack: NavPathStack = new NavPathStack();
   @Local private theme: ThemeManager = ThemeManager.getInstance();
   @Local private lm: LocalizationManager = LocalizationManager.getInstance();
   @Local private isFavoritePressed: boolean = false;
+  private lastLongPressAtMs: number = 0;
   private readonly pillMaterial: uiMaterial.Material | undefined = buildPillImmersiveMaterial();
 
   private openAuthorSearch(): void {
@@ -137,8 +140,29 @@ export struct DetailHeader {
         }
       })
       .onClick(() => {
-        this.vm.toggleFavorite();
+        if (Date.now() - this.lastLongPressAtMs < 300) {
+          return;
+        }
+        if (!AuthManager.getInstance().isAuthenticated) {
+          void this.vm.toggleFavorite();
+          this.pageStack.pushPathByName('LoginPage', null);
+          return;
+        }
+        void this.vm.toggleFavorite();
       })
+      .priorityGesture(
+        LongPressGesture({ repeat: false })
+          .onAction(() => {
+            this.lastLongPressAtMs = Date.now();
+            this.isFavoritePressed = false;
+            if (!AuthManager.getInstance().isAuthenticated) {
+              void this.vm.toggleFavorite();
+              this.pageStack.pushPathByName('LoginPage', null);
+              return;
+            }
+            this.onOpenClassPicker();
+          })
+      )
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
@@ -210,13 +234,31 @@ export struct DetailHeader {
   @Builder
   TagsAndDescriptionBlock() {
     Column({ space: 0 }) {
-      if (this.vm.favoriteNotice !== '') {
-        Text(this.vm.favoriteNotice)
-          .fontSize(11)
-          .fontColor(ThemeColors.TEXT_SECONDARY)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ top: 6 })
+      if (this.vm.favoriteNotice !== '' || this.vm.isFavorite) {
+        Row({ space: 8 }) {
+          if (this.vm.favoriteNotice !== '') {
+            Text(this.vm.favoriteNotice)
+              .fontSize(11)
+              .fontColor(ThemeColors.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          if (this.vm.isFavorite) {
+            Text($r('app.string.detail_pick_fav_class'))
+              .fontSize(11)
+              .fontColor(ThemeColors.PRIMARY)
+              .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+              .backgroundColor(ThemeColors.SURFACE)
+              .borderRadius(10)
+              .onClick(() => {
+                this.onOpenClassPicker();
+              })
+          }
+        }
+        .width('100%')
+        .margin({ top: 6 })
+        .alignItems(VerticalAlign.Center)
       }
 
       if (this.detail.alias !== '') {
@@ -277,13 +319,28 @@ export struct DetailHeader {
   ActionButtonsBlock() {
     Column({ space: 0 }) {
       if (this.vm.historyChapterId !== '') {
-        Text(this.lm.getString($r('app.string.detail_last_read_fmt'), '上次阅读到：%s',
-          this.vm.historyChapterTitle === ''
-            ? `#${this.vm.historyChapterId}`
-            : this.vm.historyChapterTitle))
-          .fontSize(11)
-          .fontColor(ThemeColors.TEXT_MUTED)
-          .margin({ top: 10, bottom: 6 })
+        Row({ space: 6 }) {
+          Text(this.lm.getString($r('app.string.detail_last_read_fmt'), '上次阅读到：%s',
+            this.vm.historyChapterTitle === ''
+              ? `#${this.vm.historyChapterId}`
+              : this.vm.historyChapterTitle))
+            .fontSize(11)
+            .fontColor(ThemeColors.TEXT_MUTED)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (this.vm.cloudSyncNotice !== '') {
+            Text($r('app.string.detail_cloud_progress_synced'))
+              .fontSize(10)
+              .fontColor(ThemeColors.PRIMARY)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .backgroundColor(ThemeColors.SURFACE)
+              .borderRadius(8)
+          }
+        }
+        .width('100%')
+        .margin({ top: 10, bottom: 6 })
+        .alignItems(VerticalAlign.Center)
       }
 
       Row({ space: 10 }) {

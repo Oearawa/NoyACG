@@ -10,6 +10,7 @@
  */
 import { uiMaterial } from '@kit.ArkUI';
 import { NoyClient } from '../api/NoyClient';
+import { UserRepository } from '../api/UserRepository';
 import { CommunityPost, resolveCommunityImageUrl } from '../models/NoyModels';
 import { AuthManager } from '../utils/AuthManager';
 import { mainTabBottomClearanceVp } from '../utils/BottomInset';
@@ -21,6 +22,7 @@ import {
   formatCommunityTime,
   isPostPinned,
   isUnreadPollDue,
+  resolveCommunityUnreadTotal,
   resolvePostImageUrls,
   resolveSpoilerBlurRadius,
   shouldOpenImageOnTap,
@@ -81,6 +83,7 @@ export struct CommunityComponent {
   @Local private lm: LocalizationManager = LocalizationManager.getInstance();
 
   private readonly pillMaterial: uiMaterial.Material | undefined = buildPillImmersiveMaterial();
+  private readonly userRepo: UserRepository = new UserRepository();
   private lastUnreadPollMs: number = 0;
   private likingPostIds: Set<number> = new Set<number>();
   private loader: PagedLoader<CommunityPost> = new PagedLoader<CommunityPost>(
@@ -148,9 +151,17 @@ export struct CommunityComponent {
     }
     this.lastUnreadPollMs = now;
     try {
-      const resp = await NoyClient.getInstance().unreadCount();
-      this.unreadCount = resp.count.all;
-    } catch (e) {
+      this.unreadCount = await resolveCommunityUnreadTotal(
+        async (): Promise<number> => {
+          const resp = await NoyClient.getInstance().unreadCount();
+          return resp.count.all;
+        },
+        async (): Promise<number> => {
+          const unreadPush = await this.userRepo.fetchUnreadPush();
+          return unreadPush.length;
+        }
+      );
+    } catch (_e) {
       Logger.debug(TAG, 'unreadCount poll skipped');
     }
   }

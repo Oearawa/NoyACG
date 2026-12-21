@@ -34,6 +34,7 @@ import { CommentPage } from '../main/ets/model/BookComment';
 import { FavoriteClass } from '../main/ets/model/FavoriteClass';
 import { IComicSource } from '../main/ets/source/IComicSource';
 import { AccountFavoritePort } from '../main/ets/source/AccountFavoritePort';
+import { ChapterUpdateItem, FavoriteAddResult } from '../main/ets/source/NoyAcgProtocol';
 import { AccountFavoriteRepository } from '../main/ets/api/AccountFavoriteRepository';
 import { HomeViewModel } from '../main/ets/viewmodel/HomeViewModel';
 import { SettingsViewModel, ratingSwitchedToast } from '../main/ets/viewmodel/SettingsViewModel';
@@ -81,7 +82,7 @@ import { isPanEnabledForScale } from '../main/ets/reader/ReaderGestureMath';
 import { HistoryViewModel, HistoryStorePort } from '../main/ets/viewmodel/HistoryViewModel';
 import { HistoryRecord } from '../main/ets/utils/DatabaseManager';
 import { ComicMetaCache, HistoryMetadata } from '../main/ets/utils/ComicMetaCache';
-import { ShelfViewModel, SHELF_SOURCE_ACCOUNT } from '../main/ets/viewmodel/ShelfViewModel';
+import { ShelfViewModel } from '../main/ets/viewmodel/ShelfViewModel';
 import { AuthRequiredError, ProtocolError } from '../main/ets/api/ApiErrors';
 import { HttpError } from '../main/ets/api/HttpManager';
 import {
@@ -228,6 +229,20 @@ class StubAccountPort implements AccountFavoritePort {
 
   async toggleFavorite(bid: string): Promise<void> {
     // 只读用途的桩：无写实现，仅满足接口契约
+  }
+
+  async addFavoriteClass(_name: string): Promise<void> {}
+  async editFavoriteClass(_classId: string, _name: string): Promise<void> {}
+  async deleteFavoriteClass(_classId: string): Promise<void> {}
+  async addFavorite(_bid: string, _classId: string): Promise<FavoriteAddResult> {
+    return { added: true };
+  }
+  async deleteFavorite(_bid: string): Promise<void> {}
+  async changeFavoriteClass(_bid: string, _classId: string): Promise<void> {}
+  async changeFavoriteClassBatch(_bookIds: string[], _classId: string): Promise<void> {}
+  async deleteFavoriteBatch(_bookIds: string[], _type?: string): Promise<void> {}
+  async checkChapterUpdates(_bids: string[]): Promise<ChapterUpdateItem[]> {
+    return [];
   }
 }
 
@@ -796,16 +811,14 @@ export default function phase14j2Test() {
       expect(vm.accountLoaded).assertFalse();
     });
 
-    it('shelfAccountAndLocalAreSeparate', 0, async () => {
+    it('shelfAccountOnlyCurrentListAndLoading', 0, async () => {
       const port: StubAccountPort = new StubAccountPort();
       port.page = new PageInfo<Comic>(1, 1, [new Comic('9', 'X', '', '', '', '', '')], false);
       const vm: ShelfViewModel = new ShelfViewModel(new AccountFavoriteRepository(port));
       await vm.loadAccount(true);
-      // 账号收藏不影响本地列表；currentList 随 activeSource 切换
-      expect(vm.favoriteList.length).assertEqual(0);
-      vm.setActiveSource(SHELF_SOURCE_ACCOUNT);
       expect(vm.currentList().length).assertEqual(1);
       expect(vm.currentList()[0].id).assertEqual('9');
+      expect(vm.currentLoading()).assertFalse();
     });
 
     it('historyHydratesLegacyRecordAndSupportsDeleteClear', 0, async () => {

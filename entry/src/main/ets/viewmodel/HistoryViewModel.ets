@@ -1,21 +1,30 @@
 /**
- * HistoryViewModel.ets —— 阅读历史视图模型与元数据水合器
+ * HistoryViewModel.ets —— 阅读历史视图模型与元数据水合器（Phase 16B：本地记录 + 云端历史）
  *
  * 职责：
- * - 从 HistoryStorePort 读取最近阅读历史（按时间倒序、按漫画 ID 去重）；
- * - 对历史记录缺失作品元数据（title / coverUrl）的旧条目，优先用 ComicMetaCache 补全，
- *   再并发请求 IComicSource.getComicDetail(bid) 水合补齐并回写本地存储；
- * - 支持单条删除（remove）与一键清空（clearAll）。
+ * - 本地记录：从 HistoryStorePort 读取最近阅读历史（离线优先，按时间倒序、按漫画 ID 去重），
+ *   对缺失元数据条目并发补齐；支持单条删除与一键清空。
+ * - 云端历史：经 ReadingSyncRepository 调用 POST /api/v3/history（start 偏移量分页，每页 20）
+ *   与 POST /api/v3/history/clear；未登录时设置 cloudNeedsLogin=true 引导登录。
  */
 import { Comic } from '../model/Comic';
 import { ComicDetail } from '../model/ComicDetail';
+import { PageInfo } from '../model/PageInfo';
 import { IComicSource } from '../source/IComicSource';
 import { noyAcgSource } from '../source/NoyAcgSource';
+import { HISTORY_PAGE_SIZE } from '../source/NoyAcgProtocol';
+import { ReadingSyncRepository } from '../api/ReadingSyncRepository';
+import { AuthRequiredError } from '../api/ApiErrors';
+import { HttpError } from '../api/HttpManager';
+import { AuthManager } from '../utils/AuthManager';
 import { DatabaseManager, HistoryRecord } from '../utils/DatabaseManager';
 import { ComicMetaCache, HistoryMetadata } from '../utils/ComicMetaCache';
 import { Logger } from '../utils/Logger';
 
 const TAG: string = 'HistoryViewModel';
+
+export const HISTORY_TAB_LOCAL: string = 'local';
+export const HISTORY_TAB_CLOUD: string = 'cloud';
 
 export interface HistoryStorePort {
   getRecentHistories(limit?: number): Promise<HistoryRecord[]>;
@@ -44,17 +53,36 @@ class DefaultHistoryStore implements HistoryStorePort {
 
 @ObservedV2
 export class HistoryViewModel {
+  @Trace activeTab: string = HISTORY_TAB_LOCAL;
+
+  // ==================== 本地记录 ====================
   @Trace records: HistoryRecord[] = [];
   @Trace isLoading: boolean = false;
   @Trace errorMessage: string = '';
 
+  // ==================== 云端历史（Phase 16B） ====================
+  @Trace cloudItems: Comic[] = [];
+  @Trace cloudLoading: boolean = false;
+  @Trace cloudError: string = '';
+  @Trace cloudNeedsLogin: boolean = false;
+  @Trace cloudHasMore: boolean = false;
+  @Trace cloudLoaded: boolean = false;
+  @Trace cloudClearing: boolean = false;
+
   private store: HistoryStorePort;
   private source: IComicSource;
+  private readingSync: ReadingSyncRepository;
+  private isAuthenticatedFn: () => boolean;
   private loadGeneration: number = 0;
+  private cloudGeneration: number = 0;
+  private cloudStartOffset: number = 0;
 
-  constructor(store?: HistoryStorePort, source?: IComicSource) {
+  constructor(store?: HistoryStorePort, source?: IComicSource,
+    readingSync?: ReadingSyncRepository, isAuthenticatedFn?: () => boolean) {
     this.store = store ?? new DefaultHistoryStore();
     this.source = source ?? noyAcgSource;
+    this.readingSync = readingSync ?? new ReadingSyncRepository();
+    this.isAuthenticatedFn = isAuthenticatedFn ?? ((): boolean => AuthManager.getInstance().isAuthenticated);
   }
 
   /** 将 HistoryRecord 转为官方横向卡片 Comic 数据模型 */
@@ -73,7 +101,19 @@ export class HistoryViewModel {
     return comic;
   }
 
-  /** 加载阅读历史并水合补全缺失的作品元数据 */
+  /** 切换历史 Tab（本地记录 / 云端历史） */
+  setActiveTab(tab: string): void {
+    const normalized: string = tab === HISTORY_TAB_CLOUD ? HISTORY_TAB_CLOUD : HISTORY_TAB_LOCAL;
+    if (this.activeTab === normalized) {
+      return;
+    }
+    this.activeTab = normalized;
+    if (normalized === HISTORY_TAB_CLOUD && !this.cloudLoaded && !this.cloudLoading) {
+      void this.loadCloudHistory(true);
+    }
+  }
+
+  /** 加载本地阅读历史并水合补全缺失的作品元数据 */
   async load(limit: number = 100): Promise<void> {
     const gen: number = ++this.loadGeneration;
     this.isLoading = true;
@@ -102,6 +142,112 @@ export class HistoryViewModel {
         this.isLoading = false;
       }
     }
+  }
+
+  /**
+   * 拉取云端浏览历史分页（POST /api/v3/history）。
+   * 未登录时跳过网络请求并置 cloudNeedsLogin=true。
+   */
+  async loadCloudHistory(refresh: boolean): Promise<void> {
+    if (!this.isAuthenticatedFn()) {
+      this.cloudNeedsLogin = true;
+      this.cloudError = '';
+      this.cloudItems = [];
+      this.cloudHasMore = false;
+      this.cloudLoaded = false;
+      this.cloudStartOffset = 0;
+      return;
+    }
+    if (this.cloudLoading && !refresh) {
+      return;
+    }
+    if (!refresh && (!this.cloudHasMore || !this.cloudLoaded)) {
+      return;
+    }
+    const startOffset: number = refresh ? 0 : this.cloudStartOffset;
+    const gen: number = refresh ? ++this.cloudGeneration : this.cloudGeneration;
+    this.cloudLoading = true;
+    this.cloudError = '';
+    this.cloudNeedsLogin = false;
+    try {
+      const page: PageInfo<Comic> = await this.readingSync.fetchCloudHistory(startOffset);
+      if (gen !== this.cloudGeneration) {
+        return;
+      }
+      const base: Comic[] = refresh ? [] : this.cloudItems;
+      const merged: Comic[] = HistoryViewModel.appendDedupedComics(base, page.list);
+      this.cloudItems = merged;
+      this.cloudStartOffset = startOffset + page.list.length;
+      this.cloudHasMore = page.hasMore && page.list.length >= HISTORY_PAGE_SIZE;
+      this.cloudLoaded = true;
+    } catch (e) {
+      if (gen !== this.cloudGeneration) {
+        return;
+      }
+      if (e instanceof AuthRequiredError) {
+        this.cloudNeedsLogin = true;
+        this.cloudItems = [];
+        this.cloudHasMore = false;
+        this.cloudLoaded = false;
+      } else {
+        this.cloudError = e instanceof HttpError ? e.message : '云端历史加载失败，请稍后重试';
+        Logger.warn(TAG, `云端历史加载失败: ${(e as Error).message}`);
+      }
+    } finally {
+      if (gen === this.cloudGeneration) {
+        this.cloudLoading = false;
+      }
+    }
+  }
+
+  /** 触底加载更多云端历史 */
+  async loadMoreCloudHistory(): Promise<void> {
+    await this.loadCloudHistory(false);
+  }
+
+  /** 清空云端浏览历史（防抖，失败保留原列表） */
+  async clearCloudHistory(): Promise<boolean> {
+    if (this.cloudClearing) {
+      return false;
+    }
+    if (!this.isAuthenticatedFn()) {
+      this.cloudNeedsLogin = true;
+      return false;
+    }
+    this.cloudClearing = true;
+    try {
+      await this.readingSync.clearCloudHistory();
+      this.cloudItems = [];
+      this.cloudHasMore = false;
+      this.cloudStartOffset = 0;
+      this.cloudLoaded = true;
+      return true;
+    } catch (e) {
+      if (e instanceof AuthRequiredError) {
+        this.cloudNeedsLogin = true;
+      }
+      Logger.warn(TAG, `清空云端历史失败: ${(e as Error).message}`);
+      return false;
+    } finally {
+      this.cloudClearing = false;
+    }
+  }
+
+  private static appendDedupedComics(base: Comic[], incoming: Comic[]): Comic[] {
+    const result: Comic[] = base.slice();
+    const seen: string[] = [];
+    for (let i = 0; i < result.length; i++) {
+      seen.push(result[i].id);
+    }
+    for (let i = 0; i < incoming.length; i++) {
+      const item: Comic = incoming[i];
+      if (item.id === '' || seen.indexOf(item.id) >= 0) {
+        continue;
+      }
+      seen.push(item.id);
+      result.push(item);
+    }
+    return result;
   }
 
   private static applyCacheIfMissing(record: HistoryRecord): HistoryRecord {
@@ -178,7 +324,7 @@ export class HistoryViewModel {
     this.records = nextList;
   }
 
-  /** 删除单条历史记录 */
+  /** 删除单条本地历史记录 */
   async remove(comicId: string): Promise<boolean> {
     try {
       await this.store.removeHistory(comicId);
@@ -190,7 +336,7 @@ export class HistoryViewModel {
     }
   }
 
-  /** 清空全部历史记录 */
+  /** 清空全部本地历史记录 */
   async clearAll(): Promise<boolean> {
     try {
       await this.store.clearAllHistories();

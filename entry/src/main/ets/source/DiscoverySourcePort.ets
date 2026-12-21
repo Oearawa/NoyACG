@@ -22,3 +22,8 @@ export interface RecommendPort {
 export interface BigTagPort {
   fetchBigTags(): Promise<BigTagItem[]>;
 }
+
+/** 随机推荐：POST /api/v4/book/random（Phase 16C）。 */
+export interface RandomBooksPort {
+  fetchRandomBooks(): Promise<Comic[]>;
+}

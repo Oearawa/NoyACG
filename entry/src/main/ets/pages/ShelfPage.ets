@@ -1,7 +1,7 @@
 /**
  * ShelfPage.ets —— 我的收藏独立路由页（用户 → 我的收藏）
  *
- * 即使在设置中隐藏了主导航「收藏」Tab，用户仍可从「用户 - 我的收藏」完整使用账号收藏与本地书架功能。
+ * 即使在设置中隐藏了主导航「收藏」Tab，用户仍可从「用户 - 我的收藏」完整使用账号收藏与分类管理功能。
  */
 import { HdsNavDestination } from '@kit.UIDesignKit';
 import { ShelfComponent } from '../components/ShelfComponent';
@@ -16,8 +16,7 @@ export struct ShelfPage {
   @Local private lm: LocalizationManager = LocalizationManager.getInstance();
 
   aboutToAppear(): void {
-    this.vm.initDefaultSource();
-    this.vm.onTabSelected();
+    this.vm.refreshActive(true);
   }
 
   @Builder

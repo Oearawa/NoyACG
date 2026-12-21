@@ -8,6 +8,8 @@ import {
   formatCommunityTime,
   isPostPinned,
   isUnreadPollDue,
+  mergeCommunityUnreadCount,
+  resolveCommunityUnreadTotal,
   resolvePostImageUrls,
   toggleOptimisticLikeState
 } from '../main/ets/utils/CommunityFeedHelper';
@@ -177,6 +179,26 @@ export default function communityFeedTest(): void {
       expect(repliesResp.data.replies[0].reply_username).assertEqual('bob');
 
       expect(formatCommunityTime(1700000000, 1700000030 * 1000)).assertEqual('刚刚');
+    });
+
+    it('communityUnreadMergesMsgAndPushAndDegradesPushError', 0, async () => {
+      expect(mergeCommunityUnreadCount(3, 2)).assertEqual(5);
+      expect(mergeCommunityUnreadCount(-1, 2)).assertEqual(2);
+      expect(mergeCommunityUnreadCount(4, -5)).assertEqual(4);
+
+      const merged: number = await resolveCommunityUnreadTotal(
+        async (): Promise<number> => 3,
+        async (): Promise<number> => 2
+      );
+      expect(merged).assertEqual(5);
+
+      const degraded: number = await resolveCommunityUnreadTotal(
+        async (): Promise<number> => 4,
+        async (): Promise<number> => {
+          throw new Error('push unavailable');
+        }
+      );
+      expect(degraded).assertEqual(4);
     });
   });
 }

@@ -18,6 +18,7 @@ import { AdItem } from '../main/ets/model/AdItem';
 import { CommentPage } from '../main/ets/model/BookComment';
 import { IComicSource } from '../main/ets/source/IComicSource';
 import { AccountFavoritePort } from '../main/ets/source/AccountFavoritePort';
+import { ChapterUpdateItem, FavoriteAddResult } from '../main/ets/source/NoyAcgProtocol';
 import { FavoriteClass } from '../main/ets/model/FavoriteClass';
 import { HttpError } from '../main/ets/api/HttpManager';
 import { HistoryRecord, ReadingStorePort } from '../main/ets/utils/DatabaseManager';
@@ -245,6 +246,26 @@ export class StubAccountFavPort implements AccountFavoritePort {
   toggleDelayMs: number = 0;
   toggleCalls: string[] = [];
   getCalls: number = 0;
+  classes: FavoriteClass[] = [];
+  classesError: HttpError | null = null;
+  addClassCalls: string[] = [];
+  editClassCalls: string[] = [];
+  deleteClassCalls: string[] = [];
+  addFavoriteCalls: string[] = [];
+  deleteFavoriteCalls: string[] = [];
+  changeClassCalls: string[] = [];
+  changeBatchCalls: string[] = [];
+  deleteBatchCalls: string[] = [];
+  updateCalls: string[][] = [];
+  updateItems: ChapterUpdateItem[] = [];
+  writeError: HttpError | null = null;
+  writeDelayMs: number = 0;
+  updateError: HttpError | null = null;
+  cachedClassMap: Record<string, string> = {};
+
+  getCachedFavoriteClass(bid: string): string | undefined {
+    return this.cachedClassMap[bid];
+  }
 
   async fetchAccountFavorites(page: number, classId: string): Promise<PageInfo<Comic>> {
     this.getCalls++;
@@ -259,7 +280,10 @@ export class StubAccountFavPort implements AccountFavoritePort {
   }
 
   async fetchFavoriteClasses(): Promise<FavoriteClass[]> {
-    return [];
+    if (this.classesError !== null) {
+      throw this.classesError;
+    }
+    return this.classes.slice();
   }
 
   async toggleFavorite(bid: string): Promise<void> {
@@ -270,5 +294,99 @@ export class StubAccountFavPort implements AccountFavoritePort {
     if (this.toggleDelayMs > 0) {
       await delay(this.toggleDelayMs);
     }
+  }
+
+  async addFavoriteClass(name: string): Promise<void> {
+    this.addClassCalls.push(name);
+    if (this.writeDelayMs > 0) {
+      await delay(this.writeDelayMs);
+    }
+    if (this.writeError !== null) {
+      throw this.writeError;
+    }
+  }
+
+  async editFavoriteClass(classId: string, name: string): Promise<void> {
+    this.editClassCalls.push(`${classId}:${name}`);
+    if (this.writeDelayMs > 0) {
+      await delay(this.writeDelayMs);
+    }
+    if (this.writeError !== null) {
+      throw this.writeError;
+    }
+  }
+
+  async deleteFavoriteClass(classId: string): Promise<void> {
+    this.deleteClassCalls.push(classId);
+    if (this.writeDelayMs > 0) {
+      await delay(this.writeDelayMs);
+    }
+    if (this.writeError !== null) {
+      throw this.writeError;
+    }
+  }
+
+  async addFavorite(bid: string, classId: string): Promise<FavoriteAddResult> {
+    this.addFavoriteCalls.push(`${bid}:${classId}`);
+    if (this.writeDelayMs > 0) {
+      await delay(this.writeDelayMs);
+    }
+    if (this.writeError !== null) {
+      throw this.writeError;
+    }
+    if (this.favoriteIds.indexOf(bid) < 0) {
+      this.favoriteIds.push(bid);
+      return { added: true };
+    }
+    return { added: false };
+  }
+
+  async deleteFavorite(bid: string): Promise<void> {
+    this.deleteFavoriteCalls.push(bid);
+    if (this.writeDelayMs > 0) {
+      await delay(this.writeDelayMs);
+    }
+    if (this.writeError !== null) {
+      throw this.writeError;
+    }
+    this.favoriteIds = this.favoriteIds.filter((id: string): boolean => id !== bid);
+  }
+
+  async changeFavoriteClass(bid: string, classId: string): Promise<void> {
+    this.changeClassCalls.push(`${bid}:${classId}`);
+    if (this.writeDelayMs > 0) {
+      await delay(this.writeDelayMs);
+    }
+    if (this.writeError !== null) {
+      throw this.writeError;
+    }
+  }
+
+  async changeFavoriteClassBatch(bookIds: string[], classId: string): Promise<void> {
+    this.changeBatchCalls.push(`${bookIds.join(',')}=>${classId}`);
+    if (this.writeDelayMs > 0) {
+      await delay(this.writeDelayMs);
+    }
+    if (this.writeError !== null) {
+      throw this.writeError;
+    }
+  }
+
+  async deleteFavoriteBatch(bookIds: string[], type?: string): Promise<void> {
+    this.deleteBatchCalls.push(`${bookIds.join(',')}:${type ?? 'book'}`);
+    if (this.writeDelayMs > 0) {
+      await delay(this.writeDelayMs);
+    }
+    if (this.writeError !== null) {
+      throw this.writeError;
+    }
+  }
+
+  async checkChapterUpdates(bids: string[]): Promise<ChapterUpdateItem[]> {
+    this.updateCalls.push(bids.slice());
+    if (this.updateError !== null) {
+      throw this.updateError;
+    }
+    return this.updateItems.slice();
   }
 }

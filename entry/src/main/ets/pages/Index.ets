@@ -33,6 +33,7 @@ import {
 } from '../utils/HdsMaterialPolicy';
 import { BUILD_ID, DEBUG_STAMP_ENABLED } from '../utils/BuildInfo';
 import { commitTabIndex, shouldCommitTab, shouldRefreshShelfOnPop } from '../utils/NavInteraction';
+import { cardPressOpacity, cardPressScale, cardSpringCurve } from '../utils/SpringMotion';
 import { homeTopInsetVp } from '../utils/TopBarViewport';
 import {
   SideGroupLayout,
@@ -210,6 +211,8 @@ struct Index {
   @Local profileRefreshTick: number = 0;
   /** 根 NavBar 是否处于栈顶可见态（驱动 Home/Latest 在返回首页时自动核对内容分级版本号） */
   @Local isNavBarTop: boolean = true;
+  /** 侧栏当前按压中的导航项下标（-1 表示无按压，驱动物理弹簧缩放） */
+  @Local private pressedNavIndex: number = -1;
 
 
   private readonly homeScroller: Scroller = new Scroller();
@@ -257,8 +260,8 @@ struct Index {
         this.pageStack.pushPathByName('LoginPage', null);
       }
     });
-    // 首次按登录态选择默认收藏数据源（登录→账号，游客→本地）
-    this.shelfVm.initDefaultSource();
+    // 首次按登录态加载账号收藏
+    this.shelfVm.refreshActive(false);
     // 兜底采样：若 EntryAbility 侧尚未绑定窗口，这里再触发一次（内部幂等且异常安全）
     SafeAreaManager.sampleWindowGeometry();
     // 先订阅再同步，避免两次采样之间的空档丢失变更
@@ -279,8 +282,8 @@ struct Index {
         if (!shouldRefreshShelfOnPop(isPop, toIsNavBar)) {
           return;
         }
-        Logger.debug(TAG, '返回首页转场完成，刷新书架');
-        this.shelfVm.loadFavorites();
+        Logger.debug(TAG, '返回首页转场完成，按登录态刷新书架');
+        this.shelfVm.refreshActive(true);
       }
     });
   }
@@ -536,7 +539,7 @@ struct Index {
     }
   }
 
-  /** 侧栏：垂直居中悬浮的紧凑动态光感玻璃胶囊（64vp 宽，32vp 全圆角，三层光学玻璃结构） */
+  /** 侧栏：垂直居中悬浮的紧凑动态光感玻璃胶囊（64vp 宽，20vp 同心圆角，三层光学玻璃结构） */
   @Builder
   SideRail() {
     Column() {
@@ -546,6 +549,19 @@ struct Index {
             this.NavItem(this.tabTitleRes(tabId), this.tabIconRes(tabId), this.tabSelectedIconRes(tabId), idx)
           }
           .width('100%')
+          .scale({
+            x: cardPressScale(this.pressedNavIndex === idx),
+            y: cardPressScale(this.pressedNavIndex === idx)
+          })
+          .opacity(cardPressOpacity(this.pressedNavIndex === idx))
+          .animation({ curve: cardSpringCurve() })
+          .onTouch((event: TouchEvent): void => {
+            if (event.type === TouchType.Down) {
+              this.pressedNavIndex = idx;
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.pressedNavIndex = -1;
+            }
+          })
           .onClick((): void => this.switchTo(idx))
         }, (tabId: NavTabId): string => tabId)
       }
@@ -553,8 +569,8 @@ struct Index {
       .padding({
         left: 6,
         right: 6,
-        top: 10,
-        bottom: 10
+        top: 6,
+        bottom: 6
       })
       .backgroundColor(resolveGlassCapsuleTintColor(this.theme.isDark))
       .border({
@@ -584,7 +600,7 @@ struct Index {
 
   /**
    * 导航入口（底栏与侧栏共用同一个 Builder）。
-   * 图标用系统符号资源（SymbolGlyph），选中/未选中用 fontColor 区分（→ S5）。
+   * 侧栏采用包裹图标+文字的整项浅色圆角高亮块（borderRadius 14vp），与外层 20vp 圆角、6vp 内边距严格同心。
    */
   @Builder
   NavItem(title: Resource, icon: Resource, iconSelected: Resource, index: number) {
@@ -598,13 +614,13 @@ struct Index {
               : (this.theme.isDark ? '#CBD5E1' : '#333A48')
           ])
       }
-      .width(this.isBottomNav() ? 52 : 48)
-      .height(this.isBottomNav() ? 28 : (this.sideLayout.compact ? 22 : 28))
-      .borderRadius(14)
-      .backgroundColor(this.currentTabIndex === index
+      .width(this.isBottomNav() ? 52 : 28)
+      .height(this.isBottomNav() ? 28 : (this.sideLayout.compact ? 20 : 22))
+      .borderRadius(this.isBottomNav() ? 14 : 0)
+      .backgroundColor(this.isBottomNav() && this.currentTabIndex === index
         ? this.theme.accentSoft
         : Color.Transparent)
-      .border(this.currentTabIndex === index
+      .border(this.isBottomNav() && this.currentTabIndex === index
         ? { width: 1, color: this.theme.accentBorder }
         : { width: 0, color: Color.Transparent })
       .scale({
@@ -627,7 +643,14 @@ struct Index {
     .height(this.isBottomNav() ? ThemeDims.BOTTOM_BAR_HEIGHT : this.sideLayout.navItemH)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor(Color.Transparent)
+    .borderRadius(this.isBottomNav() ? 0 : ThemeDims.NAV_RAIL_ITEM_RADIUS)
+    .backgroundColor(!this.isBottomNav() && this.currentTabIndex === index
+      ? this.theme.accentSoft
+      : Color.Transparent)
+    .border(!this.isBottomNav() && this.currentTabIndex === index
+      ? { width: 1, color: this.theme.accentBorder }
+      : { width: 0, color: Color.Transparent })
+    .animation({ curve: curves.springMotion(0.28, 0.80) })
   }
 
   /** 调试戳：BUILD_ID | navMode | 宽x高(vp) | 宽高比；不拦截触摸 */

@@ -28,6 +28,7 @@ import { PageInfo } from '../main/ets/model/PageInfo';
 import { Comic } from '../main/ets/model/Comic';
 import { FavoriteClass } from '../main/ets/model/FavoriteClass';
 import { AccountFavoritePort } from '../main/ets/source/AccountFavoritePort';
+import { ChapterUpdateItem, FavoriteAddResult } from '../main/ets/source/NoyAcgProtocol';
 import { InMemoryReadingStore, StubAccountFavPort, StubDetailSource } from './DetailStubs';
 import { parseBookDetailJson } from '../main/ets/source/NoyAcgProtocol';
 import { BOOK_DETAIL_FULL_DERIVED } from './fixtures/FixtureData';
@@ -54,6 +55,19 @@ class RecordingPort implements AccountFavoritePort {
   }
   async toggleFavorite(bid: string): Promise<void> {
     this.toggleArgs.push(bid);
+  }
+  async addFavoriteClass(_name: string): Promise<void> {}
+  async editFavoriteClass(_classId: string, _name: string): Promise<void> {}
+  async deleteFavoriteClass(_classId: string): Promise<void> {}
+  async addFavorite(_bid: string, _classId: string): Promise<FavoriteAddResult> {
+    return { added: true };
+  }
+  async deleteFavorite(_bid: string): Promise<void> {}
+  async changeFavoriteClass(_bid: string, _classId: string): Promise<void> {}
+  async changeFavoriteClassBatch(_bookIds: string[], _classId: string): Promise<void> {}
+  async deleteFavoriteBatch(_bookIds: string[], _type?: string): Promise<void> {}
+  async checkChapterUpdates(_bids: string[]): Promise<ChapterUpdateItem[]> {
+    return [];
   }
 }
 
@@ -107,27 +121,30 @@ export default function favoritesWriteTest() {
       src.detail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
       const store: InMemoryReadingStore = new InMemoryReadingStore();
       const fav: StubAccountFavPort = new StubAccountFavPort();
-      const vm: ComicDetailViewModel = new ComicDetailViewModel(src, store, undefined, fav);
+      const vm: ComicDetailViewModel = new ComicDetailViewModel(
+        src, store, undefined, fav, undefined, (): boolean => true);
       await vm.loadDetail('900201');
       await vm.toggleFavorite();
       expect(fav.toggleCalls.length).assertEqual(1);
       expect(fav.toggleCalls[0]).assertEqual('900201');
     });
 
-    it('vmToggleSuccessSyncsFromGet', 0, async () => {
+    it('vmToggleSuccessTrustsTargetStateWithoutPage1Refetch', 0, async () => {
       const src: StubDetailSource = new StubDetailSource();
       src.detail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
       const store: InMemoryReadingStore = new InMemoryReadingStore();
       const fav: StubAccountFavPort = new StubAccountFavPort();
-      // 详情 F=false → 初始 false；toggle 成功后 /get 返回已收藏 → true
-      fav.favoriteIds = ['900201'];
-      const vm: ComicDetailViewModel = new ComicDetailViewModel(src, store, undefined, fav);
+      // 模拟超过 20 本收藏：/get 第 1 页不含 900201，toggle 返回 ok 后仍直接采信目标态 true
+      fav.favoriteIds = ['100001', '100002'];
+      const vm: ComicDetailViewModel = new ComicDetailViewModel(
+        src, store, undefined, fav, undefined, (): boolean => true);
       await vm.loadDetail('900201');
       expect(vm.isFavorite).assertFalse();
       await vm.toggleFavorite();
       expect(vm.isFavorite).assertTrue();
-      // 详情 F=false 已知 → loadDetail 不走 /get；仅 toggle 成功后校准 1 次
-      expect(fav.getCalls).assertEqual(1);
+      expect(vm.detail!.favorited).assertTrue();
+      // 不再用仅查第 1 页的 /get 覆盖 toggle 成功结果
+      expect(fav.getCalls).assertEqual(0);
     });
 
     it('vmToggleNetworkFailureRollsBack', 0, async () => {
@@ -136,7 +153,8 @@ export default function favoritesWriteTest() {
       const store: InMemoryReadingStore = new InMemoryReadingStore();
       const fav: StubAccountFavPort = new StubAccountFavPort();
       fav.toggleError = new HttpError(-1, '网络失败');
-      const vm: ComicDetailViewModel = new ComicDetailViewModel(src, store, undefined, fav);
+      const vm: ComicDetailViewModel = new ComicDetailViewModel(
+        src, store, undefined, fav, undefined, (): boolean => true);
       await vm.loadDetail('900201');
       await vm.toggleFavorite();
       expect(vm.isFavorite).assertFalse(); // 回滚到操作前
@@ -149,7 +167,8 @@ export default function favoritesWriteTest() {
       const store: InMemoryReadingStore = new InMemoryReadingStore();
       const fav: StubAccountFavPort = new StubAccountFavPort();
       fav.toggleError = new AuthRequiredError('登录已失效');
-      const vm: ComicDetailViewModel = new ComicDetailViewModel(src, store, undefined, fav);
+      const vm: ComicDetailViewModel = new ComicDetailViewModel(
+        src, store, undefined, fav, undefined, (): boolean => true);
       await vm.loadDetail('900201');
       await vm.toggleFavorite();
       expect(vm.isFavorite).assertFalse();
@@ -162,7 +181,8 @@ export default function favoritesWriteTest() {
       const store: InMemoryReadingStore = new InMemoryReadingStore();
       const fav: StubAccountFavPort = new StubAccountFavPort();
       fav.toggleDelayMs = 60;
-      const vm: ComicDetailViewModel = new ComicDetailViewModel(src, store, undefined, fav);
+      const vm: ComicDetailViewModel = new ComicDetailViewModel(
+        src, store, undefined, fav, undefined, (): boolean => true);
       await vm.loadDetail('900201');
       const p1: Promise<void> = vm.toggleFavorite();
       const p2: Promise<void> = vm.toggleFavorite();
@@ -171,34 +191,39 @@ export default function favoritesWriteTest() {
       expect(fav.toggleCalls.length).assertEqual(1); // 在途期间忽略后续点击
     });
 
-    it('vmReentrySyncsFromServer', 0, async () => {
+    it('vmReentrySyncsFromAuthoritativeDetail', 0, async () => {
       const src: StubDetailSource = new StubDetailSource();
       src.detail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
       const store: InMemoryReadingStore = new InMemoryReadingStore();
       const fav: StubAccountFavPort = new StubAccountFavPort();
-      const vm: ComicDetailViewModel = new ComicDetailViewModel(src, store, undefined, fav);
+      const vm: ComicDetailViewModel = new ComicDetailViewModel(
+        src, store, undefined, fav, undefined, (): boolean => true);
       await vm.loadDetail('900201');
       expect(vm.isFavorite).assertFalse();
-      // 服务端此后已收藏
-      fav.favoriteIds = ['900201'];
+      // 服务端权威详情已收藏
+      const updatedDetail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
+      updatedDetail.favorited = true;
+      src.detail = updatedDetail;
       await vm.resyncFavoriteOnReentry();
       expect(vm.isFavorite).assertTrue();
     });
 
     it('vmRollbackRefetchFailureKeepsPrevious', 0, async () => {
       const src: StubDetailSource = new StubDetailSource();
-      src.detail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
+      const detail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
+      detail.favorited = true;
+      src.detail = detail;
       const store: InMemoryReadingStore = new InMemoryReadingStore();
       const fav: StubAccountFavPort = new StubAccountFavPort();
       fav.favoriteIds = ['900201']; // 服务端已收藏
-      const vm: ComicDetailViewModel = new ComicDetailViewModel(src, store, undefined, fav);
+      const vm: ComicDetailViewModel = new ComicDetailViewModel(
+        src, store, undefined, fav, undefined, (): boolean => true);
       await vm.loadDetail('900201');
-      await vm.resyncFavoriteOnReentry();
       expect(vm.isFavorite).assertTrue();
       fav.toggleError = new HttpError(-1, '写失败');
       fav.getError = new HttpError(-1, '校准失败');
       await vm.toggleFavorite();
-      expect(vm.isFavorite).assertTrue(); // /get 失败 → 回滚到操作前 true
+      expect(vm.isFavorite).assertTrue(); // 写失败直接回滚到操作前 true
     });
   });
 }

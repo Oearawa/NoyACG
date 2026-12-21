@@ -333,6 +333,15 @@ export class HttpManager implements AuthHttpPort, AuthCookiePort {
   }
 
   /**
+   * POST 请求（JSON body），返回统一 JSON 解析后的对象。
+   * 写操作不自动重试，自动带 Cookie 与 allow-adult。
+   */
+  async postJson<T>(path: string, body?: Record<string, Object>,
+    headers?: Record<string, string>): Promise<T> {
+    return this.post<T>(path, body, headers);
+  }
+
+  /**
    * POST 表单请求（application/x-www-form-urlencoded）。
    *
    * NoyAcg 的列表/搜索类接口（/v4/search/fetch、/b1/booklist）只接受表单编码，
@@ -345,15 +354,32 @@ export class HttpManager implements AuthHttpPort, AuthCookiePort {
   }
 
   /**
+   * POST 已编码表单请求（application/x-www-form-urlencoded）。
+   * 供包含重复同名字段的接口使用（如 book_ids=1&book_ids=2&class=...）；
+   * 写操作走 RequestGate 单发路径，绝不自动重试，自动带 Cookie 与 allow-adult。
+   */
+  async postFormEncoded<T>(path: string, encodedForm: string,
+    headers?: Record<string, string>): Promise<T> {
+    const text: string = await this.postRawFormText(path, encodedForm, headers);
+    return HttpManager.parseJson<T>(text);
+  }
+
+  /**
    * POST 表单请求并返回原始响应文本（供社区封装 NoyClient 等自行做防御式解析，复用统一 Session/Cookie/Header/Gate）。
    */
   async postFormText(path: string, form: Record<string, string>,
+    headers?: Record<string, string>): Promise<string> {
+    return this.postRawFormText(path, HttpManager.encodeForm(form), headers);
+  }
+
+  /** 内部统一表单发送出口：所有表单 POST（单值/重复键）共用同一 Session、Cookie、allow-adult 与 Gate */
+  private async postRawFormText(path: string, encodedForm: string,
     headers?: Record<string, string>): Promise<string> {
     const url: string = HttpManager.buildUrl(this.baseAddress, path);
     const merged: Record<string, string> = this.headers.merge(this.withApiHeaders(url, headers));
     merged['content-type'] = 'application/x-www-form-urlencoded';
     const request: rcp.Request = new rcp.Request(url, 'POST', merged);
-    request.content = HttpManager.encodeForm(form);
+    request.content = encodedForm;
     const trace: NetworkTrace = NetworkLogManager.getInstance().begin('POST', url);
     try {
       // POST 写操作：经 RequestGate 单发路径 —— 断网立即拒绝、绝不自动重试（防重复提交，I-000004）

@@ -110,7 +110,7 @@
     },
     {
       "name": "menu_shelf_desc",
-      "value": "Account favorites and local bookshelf"
+      "value": "Account favorites and categories"
     },
     {
       "name": "menu_history",
@@ -982,19 +982,7 @@
     },
     {
       "name": "shelf_count_account",
-      "value": "Account: %d"
-    },
-    {
-      "name": "shelf_count_local",
-      "value": "Local: %d"
-    },
-    {
-      "name": "shelf_seg_account",
-      "value": "Account"
-    },
-    {
-      "name": "shelf_seg_local",
-      "value": "Local"
+      "value": "%d"
     },
     {
       "name": "shelf_account_empty_title",
@@ -1007,14 +995,6 @@
     {
       "name": "shelf_account_login_prompt",
       "value": "Sign in to view account favorites"
-    },
-    {
-      "name": "shelf_local_empty_title",
-      "value": "No Local Favorites"
-    },
-    {
-      "name": "shelf_local_empty_msg",
-      "value": "Tap the star on a comic detail page to save locally"
     },
     {
       "name": "common_go_login",
@@ -2307,6 +2287,358 @@
     {
       "name": "reader_page_turn_animation",
       "value": "Page-Turn Animation"
+    },
+    {
+      "name": "common_save",
+      "value": "Save"
+    },
+    {
+      "name": "shelf_class_all",
+      "value": "All"
+    },
+    {
+      "name": "shelf_class_default",
+      "value": "Uncategorized"
+    },
+    {
+      "name": "shelf_class_manage",
+      "value": "Manage"
+    },
+    {
+      "name": "shelf_class_create",
+      "value": "Create"
+    },
+    {
+      "name": "shelf_class_rename",
+      "value": "Rename"
+    },
+    {
+      "name": "shelf_class_new_placeholder",
+      "value": "New category name"
+    },
+    {
+      "name": "shelf_class_empty",
+      "value": "No custom categories yet"
+    },
+    {
+      "name": "shelf_class_created",
+      "value": "Category created"
+    },
+    {
+      "name": "shelf_class_renamed",
+      "value": "Category renamed"
+    },
+    {
+      "name": "shelf_class_deleted",
+      "value": "Category deleted"
+    },
+    {
+      "name": "shelf_class_delete_title",
+      "value": "Delete Category"
+    },
+    {
+      "name": "shelf_class_delete_confirm_fmt",
+      "value": "Delete category \"%s\"?"
+    },
+    {
+      "name": "shelf_action_delete",
+      "value": "Delete"
+    },
+    {
+      "name": "shelf_op_failed",
+      "value": "Operation failed, please try again"
+    },
+    {
+      "name": "shelf_check_updates",
+      "value": "Check Updates"
+    },
+    {
+      "name": "shelf_checking_updates",
+      "value": "Checking..."
+    },
+    {
+      "name": "shelf_updates_badge_fmt",
+      "value": "%d updated"
+    },
+    {
+      "name": "shelf_updates_found_fmt",
+      "value": "Found %d titles with new chapters"
+    },
+    {
+      "name": "shelf_updates_none",
+      "value": "No new chapters found"
+    },
+    {
+      "name": "shelf_batch_manage",
+      "value": "Batch"
+    },
+    {
+      "name": "shelf_batch_done",
+      "value": "Done"
+    },
+    {
+      "name": "shelf_batch_select_all",
+      "value": "Select All"
+    },
+    {
+      "name": "shelf_batch_deselect_all",
+      "value": "Deselect All"
+    },
+    {
+      "name": "shelf_batch_selected_fmt",
+      "value": "%d selected"
+    },
+    {
+      "name": "shelf_batch_move",
+      "value": "Move"
+    },
+    {
+      "name": "shelf_batch_move_title",
+      "value": "Move to Category"
+    },
+    {
+      "name": "shelf_batch_move_done",
+      "value": "Moved to target category"
+    },
+    {
+      "name": "shelf_batch_delete_title",
+      "value": "Delete Favorites"
+    },
+    {
+      "name": "shelf_batch_delete_confirm_fmt",
+      "value": "Delete %d selected favorites?"
+    },
+    {
+      "name": "shelf_batch_delete_done",
+      "value": "Selected favorites deleted"
+    },
+    {
+      "name": "detail_pick_fav_class",
+      "value": "Choose Category"
+    },
+    {
+      "name": "detail_fav_class_saved",
+      "value": "Favorite category updated"
+    },
+    {
+      "name": "detail_cloud_progress_synced",
+      "value": "Cloud Sync"
+    },
+    {
+      "name": "history_tab_local",
+      "value": "Local"
+    },
+    {
+      "name": "history_tab_cloud",
+      "value": "Cloud"
+    },
+    {
+      "name": "history_cloud_login_prompt",
+      "value": "Sign in to view cloud history"
+    },
+    {
+      "name": "history_cloud_empty",
+      "value": "No cloud history yet"
+    },
+    {
+      "name": "history_cloud_clear_title",
+      "value": "Clear Cloud History"
+    },
+    {
+      "name": "history_cloud_clear_msg",
+      "value": "This cannot be undone and will delete all cloud browsing history on your account."
+    },
+    {
+      "name": "history_cloud_cleared",
+      "value": "Cloud history cleared"
+    },
+    {
+      "name": "detail_fav_login_required",
+      "value": "Session expired, please sign in again"
+    },
+    {
+      "name": "detail_fav_moved_to_class",
+      "value": "Moved to selected category"
+    },
+    {
+      "name": "detail_fav_added_to_class",
+      "value": "Added to selected category"
+    },
+    {
+      "name": "detail_fav_login_not_saved",
+      "value": "Session expired, favorite not saved"
+    },
+    {
+      "name": "detail_fav_class_save_failed_fmt",
+      "value": "Failed to save category: %s"
+    },
+    {
+      "name": "message_kind_push",
+      "value": "Updates"
+    },
+    {
+      "name": "message_push_empty",
+      "value": "No update notifications yet"
+    },
+    {
+      "name": "message_push_title_fallback",
+      "value": "Book #%s"
+    },
+    {
+      "name": "message_push_updated_id_fmt",
+      "value": "New chapter update (#%s)"
+    },
+    {
+      "name": "message_push_updated",
+      "value": "New chapter available"
+    },
+    {
+      "name": "home_section_random",
+      "value": "Random Picks"
+    },
+    {
+      "name": "home_random_refresh",
+      "value": "Shuffle"
+    },
+    {
+      "name": "home_random_load_failed",
+      "value": "Failed to load random picks"
+    },
+    {
+      "name": "profile_uploading_asset",
+      "value": "Uploading image..."
+    },
+    {
+      "name": "profile_avatar_updated",
+      "value": "Avatar updated"
+    },
+    {
+      "name": "profile_bg_updated",
+      "value": "Background updated"
+    },
+    {
+      "name": "profile_upload_failed",
+      "value": "Upload failed, please try again"
+    },
+    {
+      "name": "profile_badge_worn",
+      "value": "Badge equipped"
+    },
+    {
+      "name": "profile_badge_removed",
+      "value": "Badge unequipped"
+    },
+    {
+      "name": "profile_badge_failed",
+      "value": "Failed to toggle badge"
+    },
+    {
+      "name": "profile_badge_manage",
+      "value": "Badges"
+    },
+    {
+      "name": "profile_badge_empty",
+      "value": "No badges available"
+    },
+    {
+      "name": "profile_badge_status_worn",
+      "value": "Equipped"
+    },
+    {
+      "name": "profile_badge_status_wear",
+      "value": "Equip"
+    },
+    {
+      "name": "profile_points_fmt",
+      "value": "Points %s"
+    },
+    {
+      "name": "profile_asset_sheet_title",
+      "value": "Customize Profile"
+    },
+    {
+      "name": "profile_change_avatar",
+      "value": "Change Avatar"
+    },
+    {
+      "name": "profile_change_bg",
+      "value": "Change Background"
+    },
+    {
+      "name": "store_title",
+      "value": "Points Store"
+    },
+    {
+      "name": "store_login_required",
+      "value": "Sign in to view points and redeem items"
+    },
+    {
+      "name": "store_current_points",
+      "value": "Current Points"
+    },
+    {
+      "name": "store_tab_shop",
+      "value": "Store"
+    },
+    {
+      "name": "store_tab_records",
+      "value": "History"
+    },
+    {
+      "name": "store_empty",
+      "value": "No items available"
+    },
+    {
+      "name": "store_price_fmt",
+      "value": "%s pts"
+    },
+    {
+      "name": "store_stock_fmt",
+      "value": "%d left"
+    },
+    {
+      "name": "store_action_buy",
+      "value": "Redeem"
+    },
+    {
+      "name": "store_buy_confirm_title",
+      "value": "Confirm Redemption"
+    },
+    {
+      "name": "store_buy_confirm_msg_fmt",
+      "value": "Spend %1$s pts to redeem \"%2$s\"? This cannot be undone."
+    },
+    {
+      "name": "store_buy_success",
+      "value": "Redeemed successfully"
+    },
+    {
+      "name": "store_buy_insufficient",
+      "value": "Insufficient points"
+    },
+    {
+      "name": "store_buy_not_found",
+      "value": "Item not found or unavailable"
+    },
+    {
+      "name": "store_buy_failed",
+      "value": "Redemption failed, please try again"
+    },
+    {
+      "name": "store_records_empty",
+      "value": "No point records yet"
+    },
+    {
+      "name": "store_record_default_comment",
+      "value": "Point change"
+    },
+    {
+      "name": "menu_points_store",
+      "value": "Points Store"
+    },
+    {
+      "name": "menu_points_store_desc",
+      "value": "Points history and reward redemption"
     }
   ]
 }

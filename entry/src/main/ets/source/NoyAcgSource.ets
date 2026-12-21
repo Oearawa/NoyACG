@@ -30,37 +30,61 @@ import { AdItem } from '../model/AdItem';
 import { CommentPage } from '../model/BookComment';
 import { IComicSource } from './IComicSource';
 import { AccountFavoritePort } from './AccountFavoritePort';
-import { BigTagPort, LeaderboardPort, RecommendPort } from './DiscoverySourcePort';
+import { BigTagPort, LeaderboardPort, RandomBooksPort, RecommendPort } from './DiscoverySourcePort';
 import { FavoriteClass } from '../model/FavoriteClass';
 import { normalizeSearchMode } from '../model/NavParams';
 import {
   NOY_PAGE_SIZE,
+  FAVORITE_CLASS_DEFAULT,
+  FAVORITE_DELETE_TYPE_BOOK,
+  ChapterUpdateItem,
+  FavoriteAddResult,
   buildBookListForm,
+  buildChapterUpdatesBody,
+  buildFavoriteAddForm,
+  buildFavoriteChangeBatchFormEncoded,
+  buildFavoriteChangeForm,
+  buildFavoriteClassAddForm,
+  buildFavoriteClassDeleteForm,
+  buildFavoriteClassEditForm,
+  buildFavoriteDeleteBatchFormEncoded,
+  buildFavoriteDeleteForm,
   buildFavoriteForm,
+  buildFavoriteToggleForm,
+  chunkChapterUpdateBids,
+  normalizeChapterUpdateBids,
+  normalizeFavoriteBookIds,
   RawAdsEnvelope,
   RawAccountFavoriteEnvelope,
   RawBigTagEnvelope,
   RawBookDetailEnvelope,
   RawBookListEnvelope,
   RawChapterEnvelope,
+  RawChapterUpdatesEnvelope,
   RawCommentEnvelope,
+  RawFavoriteAddEnvelope,
   RawFavoriteClassEnvelope,
   RawFavoriteToggleEnvelope,
   RawHomeEnvelope,
   RawLeaderboardEnvelope,
+  RawRandomBooksEnvelope,
   RawSearchEnvelope,
+  parseAccountFavoriteClassMap,
   parseAccountFavorites,
   parseAds,
-  buildFavoriteToggleForm,
-  parseFavoriteToggle,
   parseBigTagList,
   parseBookDetail,
   parseBookListPage,
   parseChapterImages,
+  parseChapterUpdates,
   parseCommentPage,
+  parseFavoriteAdd,
   parseFavoriteClasses,
+  parseFavoriteStatus,
+  parseFavoriteToggle,
   parseHomeFeed,
   parseLeaderboardPage,
+  parseRandomBooks,
   parseSearchPage
 } from './NoyAcgProtocol';
 import { BigTagItem, buildLeaderboardForm, buildRecommendForm, rankKindPath } from '../model/LeaderboardModels';
@@ -131,7 +155,7 @@ export function buildSearchForm(keyword: string, page: number, mode: string,
 }
 
 export class NoyAcgSource implements IComicSource, AccountFavoritePort, LeaderboardPort,
-  RecommendPort, BigTagPort {
+  RecommendPort, BigTagPort, RandomBooksPort {
   readonly sourceId: string = 'noyacg_web';
   readonly sourceName: string = 'NoyAcg';
   readonly baseUrl: string = NOY_WEB_ORIGIN;
@@ -141,6 +165,35 @@ export class NoyAcgSource implements IComicSource, AccountFavoritePort, Leaderbo
 
   /** 复用统一网络核心（rcp 会话 + 三级 Header 合并 + HttpError 归一化） */
   private http: HttpManager = HttpManager.getInstance();
+  /** 最近一次 /favorites/get 返回的 Bid → 自定义分类 id 映射（未分类为 ''） */
+  private favoriteClassMap: Record<string, string> = {};
+
+  constructor() {
+    AuthManager.getInstance().addSessionResetListener((): void => {
+      this.clearFavoriteClassCache();
+    });
+  }
+
+  /** 清空账号收藏分类映射缓存（登出/会话失效/切换账号时调用） */
+  clearFavoriteClassCache(): void {
+    this.favoriteClassMap = {};
+  }
+
+  /** 移除指定 bid 的分类缓存（ArkTS 禁用 delete 运算符，重建对象） */
+  private removeFavoriteClassCacheKeys(bids: string[]): void {
+    if (bids.length === 0) {
+      return;
+    }
+    const next: Record<string, string> = {};
+    const keys: string[] = Object.keys(this.favoriteClassMap);
+    for (let i = 0; i < keys.length; i++) {
+      const k: string = keys[i];
+      if (bids.indexOf(k) < 0) {
+        next[k] = this.favoriteClassMap[k];
+      }
+    }
+    this.favoriteClassMap = next;
+  }
 
   /**
    * 获取首页 / 最新列表（分页，支持排序与完结筛选）。
@@ -315,6 +368,11 @@ export class NoyAcgSource implements IComicSource, AccountFavoritePort, Leaderbo
       await this.http.postForm<RawAccountFavoriteEnvelope>('/api/v4/favorites/get', form);
     try {
       const result: PageInfo<Comic> = parseAccountFavorites(resp, page);
+      const classMap: Record<string, string> = parseAccountFavoriteClassMap(resp);
+      const mapKeys: string[] = Object.keys(classMap);
+      for (let i = 0; i < mapKeys.length; i++) {
+        this.favoriteClassMap[mapKeys[i]] = classMap[mapKeys[i]];
+      }
       Logger.info(TAG, `账号收藏第${page}页: ${result.list.length}条, hasMore=${result.hasMore}`);
       return result;
     } catch (e) {
@@ -322,6 +380,15 @@ export class NoyAcgSource implements IComicSource, AccountFavoritePort, Leaderbo
       Logger.warn(TAG, `账号收藏解析失败: ${(e as Error).message}`);
       throw e as Error;
     }
+  }
+
+  /** 读取内存中最近一次拉取到的收藏分类映射（未命中返回 undefined） */
+  getCachedFavoriteClass(bid: string): string | undefined {
+    const trimmed: string = bid.trim();
+    if (trimmed === '') {
+      return undefined;
+    }
+    return this.favoriteClassMap[trimmed];
   }
 
   /**
@@ -340,6 +407,7 @@ export class NoyAcgSource implements IComicSource, AccountFavoritePort, Leaderbo
       '/api/v4/favorites/toggle', form);
     try {
       parseFavoriteToggle(resp);
+      this.removeFavoriteClassCacheKeys([trimmed]);
     } catch (e) {
       this.reportAuthFailure(e);
       Logger.warn(TAG, `收藏切换失败 bid=${trimmed}: ${(e as Error).message}`);
@@ -361,6 +429,205 @@ export class NoyAcgSource implements IComicSource, AccountFavoritePort, Leaderbo
       Logger.warn(TAG, `收藏分类解析失败: ${(e as Error).message}`);
       throw e as Error;
     }
+  }
+
+  /** 新增收藏分类（POST /api/v4/favorites/class/add，表单 { name }） */
+  async addFavoriteClass(name: string): Promise<void> {
+    const trimmed: string = name.trim();
+    if (trimmed === '') {
+      throw new ProtocolError('分类名称不能为空');
+    }
+    const form: Record<string, string> = buildFavoriteClassAddForm(trimmed);
+    const resp: RawFavoriteToggleEnvelope =
+      await this.http.postForm<RawFavoriteToggleEnvelope>('/api/v4/favorites/class/add', form);
+    try {
+      parseFavoriteStatus(resp, '新增分类');
+    } catch (e) {
+      this.reportAuthFailure(e);
+      Logger.warn(TAG, `新增收藏分类失败: ${(e as Error).message}`);
+      throw e as Error;
+    }
+    Logger.info(TAG, '已新增收藏分类');
+  }
+
+  /** 编辑收藏分类（POST /api/v4/favorites/class/edit，表单 { class_id, name }） */
+  async editFavoriteClass(classId: string, name: string): Promise<void> {
+    const trimmedId: string = classId.trim();
+    const trimmedName: string = name.trim();
+    if (trimmedId === '' || trimmedName === '') {
+      throw new ProtocolError('编辑分类需要 class_id 与非空名称');
+    }
+    const form: Record<string, string> = buildFavoriteClassEditForm(trimmedId, trimmedName);
+    const resp: RawFavoriteToggleEnvelope =
+      await this.http.postForm<RawFavoriteToggleEnvelope>('/api/v4/favorites/class/edit', form);
+    try {
+      parseFavoriteStatus(resp, '编辑分类');
+    } catch (e) {
+      this.reportAuthFailure(e);
+      Logger.warn(TAG, `编辑收藏分类失败: ${(e as Error).message}`);
+      throw e as Error;
+    }
+    Logger.info(TAG, `已编辑收藏分类 id=${trimmedId}`);
+  }
+
+  /** 删除收藏分类（POST /api/v4/favorites/class/delete，表单 { class_id }） */
+  async deleteFavoriteClass(classId: string): Promise<void> {
+    const trimmedId: string = classId.trim();
+    if (trimmedId === '') {
+      throw new ProtocolError('删除分类需要 class_id');
+    }
+    const form: Record<string, string> = buildFavoriteClassDeleteForm(trimmedId);
+    const resp: RawFavoriteToggleEnvelope =
+      await this.http.postForm<RawFavoriteToggleEnvelope>('/api/v4/favorites/class/delete', form);
+    try {
+      parseFavoriteStatus(resp, '删除分类');
+    } catch (e) {
+      this.reportAuthFailure(e);
+      Logger.warn(TAG, `删除收藏分类失败: ${(e as Error).message}`);
+      throw e as Error;
+    }
+    Logger.info(TAG, `已删除收藏分类 id=${trimmedId}`);
+  }
+
+  /** 加入收藏到指定分类（POST /api/v4/favorites/add，表单 { bid, class_id }） */
+  async addFavorite(bid: string, classId: string): Promise<FavoriteAddResult> {
+    const trimmedBid: string = bid.trim();
+    if (trimmedBid === '') {
+      throw new ProtocolError('加入收藏需要书籍 id');
+    }
+    const targetClass: string = classId.trim() === '' ? FAVORITE_CLASS_DEFAULT : classId.trim();
+    const form: Record<string, string> = buildFavoriteAddForm(trimmedBid, targetClass);
+    const resp: RawFavoriteAddEnvelope =
+      await this.http.postForm<RawFavoriteAddEnvelope>('/api/v4/favorites/add', form);
+    try {
+      const result: FavoriteAddResult = parseFavoriteAdd(resp);
+      this.favoriteClassMap[trimmedBid] = targetClass === FAVORITE_CLASS_DEFAULT ? '' : targetClass;
+      Logger.info(TAG, `已加入收藏 bid=${trimmedBid}, added=${result.added}`);
+      return result;
+    } catch (e) {
+      this.reportAuthFailure(e);
+      Logger.warn(TAG, `加入收藏失败 bid=${trimmedBid}: ${(e as Error).message}`);
+      throw e as Error;
+    }
+  }
+
+  /** 删除单条收藏（POST /api/v4/favorites/delete，表单 { bid }） */
+  async deleteFavorite(bid: string): Promise<void> {
+    const trimmedBid: string = bid.trim();
+    if (trimmedBid === '') {
+      throw new ProtocolError('删除收藏需要书籍 id');
+    }
+    const form: Record<string, string> = buildFavoriteDeleteForm(trimmedBid);
+    const resp: RawFavoriteToggleEnvelope =
+      await this.http.postForm<RawFavoriteToggleEnvelope>('/api/v4/favorites/delete', form);
+    try {
+      parseFavoriteStatus(resp, '删除收藏');
+      this.removeFavoriteClassCacheKeys([trimmedBid]);
+    } catch (e) {
+      this.reportAuthFailure(e);
+      Logger.warn(TAG, `删除收藏失败 bid=${trimmedBid}: ${(e as Error).message}`);
+      throw e as Error;
+    }
+    Logger.info(TAG, `已删除收藏 bid=${trimmedBid}`);
+  }
+
+  /** 移动单条收藏分类（POST /api/v4/favorites/change，表单 { bid, class }） */
+  async changeFavoriteClass(bid: string, classId: string): Promise<void> {
+    const trimmedBid: string = bid.trim();
+    if (trimmedBid === '') {
+      throw new ProtocolError('移动收藏需要书籍 id');
+    }
+    const targetClass: string = classId.trim() === '' ? FAVORITE_CLASS_DEFAULT : classId.trim();
+    const form: Record<string, string> = buildFavoriteChangeForm(trimmedBid, targetClass);
+    const resp: RawFavoriteToggleEnvelope =
+      await this.http.postForm<RawFavoriteToggleEnvelope>('/api/v4/favorites/change', form);
+    try {
+      parseFavoriteStatus(resp, '移动分类');
+      this.favoriteClassMap[trimmedBid] = targetClass === FAVORITE_CLASS_DEFAULT ? '' : targetClass;
+    } catch (e) {
+      this.reportAuthFailure(e);
+      Logger.warn(TAG, `移动收藏分类失败 bid=${trimmedBid}: ${(e as Error).message}`);
+      throw e as Error;
+    }
+    Logger.info(TAG, `已移动收藏分类 bid=${trimmedBid}`);
+  }
+
+  /** 批量移动收藏分类（POST /api/v4/favorites/change/batch，重复 book_ids + class） */
+  async changeFavoriteClassBatch(bookIds: string[], classId: string): Promise<void> {
+    const normalizedIds: string[] = normalizeFavoriteBookIds(bookIds);
+    if (normalizedIds.length === 0) {
+      throw new ProtocolError('批量移动需要至少一本书籍');
+    }
+    const targetClass: string = classId.trim() === '' ? FAVORITE_CLASS_DEFAULT : classId.trim();
+    const encoded: string = buildFavoriteChangeBatchFormEncoded(normalizedIds, targetClass);
+    const resp: RawFavoriteToggleEnvelope =
+      await this.http.postFormEncoded<RawFavoriteToggleEnvelope>(
+        '/api/v4/favorites/change/batch', encoded);
+    try {
+      parseFavoriteStatus(resp, '批量移动分类');
+      for (let i = 0; i < normalizedIds.length; i++) {
+        this.favoriteClassMap[normalizedIds[i]] =
+          targetClass === FAVORITE_CLASS_DEFAULT ? '' : targetClass;
+      }
+    } catch (e) {
+      this.reportAuthFailure(e);
+      Logger.warn(TAG, `批量移动收藏分类失败 count=${normalizedIds.length}: ${(e as Error).message}`);
+      throw e as Error;
+    }
+    Logger.info(TAG, `已批量移动收藏分类 count=${normalizedIds.length}`);
+  }
+
+  /** 批量删除收藏（POST /api/v4/favorites/delete/batch，重复 book_ids + type=book） */
+  async deleteFavoriteBatch(bookIds: string[],
+    type: string = FAVORITE_DELETE_TYPE_BOOK): Promise<void> {
+    const normalizedIds: string[] = normalizeFavoriteBookIds(bookIds);
+    if (normalizedIds.length === 0) {
+      throw new ProtocolError('批量删除需要至少一本书籍');
+    }
+    const encoded: string = buildFavoriteDeleteBatchFormEncoded(normalizedIds, type);
+    const resp: RawFavoriteToggleEnvelope =
+      await this.http.postFormEncoded<RawFavoriteToggleEnvelope>(
+        '/api/v4/favorites/delete/batch', encoded);
+    try {
+      parseFavoriteStatus(resp, '批量删除收藏');
+      this.removeFavoriteClassCacheKeys(normalizedIds);
+    } catch (e) {
+      this.reportAuthFailure(e);
+      Logger.warn(TAG, `批量删除收藏失败 count=${normalizedIds.length}: ${(e as Error).message}`);
+      throw e as Error;
+    }
+    Logger.info(TAG, `已批量删除收藏 count=${normalizedIds.length}`);
+  }
+
+  /**
+   * 批量查询收藏章节更新（POST /api/v4/favorites/chapter_updates，JSON body）。
+   * 服务端限制每次 1~20 个 bid；超过 20 个自动分批请求并合并结果。
+   */
+  async checkChapterUpdates(bids: string[]): Promise<ChapterUpdateItem[]> {
+    const numericBids: number[] = normalizeChapterUpdateBids(bids);
+    if (numericBids.length === 0) {
+      return [];
+    }
+    const chunks: number[][] = chunkChapterUpdateBids(numericBids);
+    const merged: ChapterUpdateItem[] = [];
+    for (let i = 0; i < chunks.length; i++) {
+      const body: Record<string, Object> = buildChapterUpdatesBody(chunks[i]);
+      const resp: RawChapterUpdatesEnvelope =
+        await this.http.postJson<RawChapterUpdatesEnvelope>(
+          '/api/v4/favorites/chapter_updates', body);
+      try {
+        const items: ChapterUpdateItem[] = parseChapterUpdates(resp);
+        for (let j = 0; j < items.length; j++) {
+          merged.push(items[j]);
+        }
+      } catch (e) {
+        this.reportAuthFailure(e);
+        Logger.warn(TAG, `章节更新检测解析失败: ${(e as Error).message}`);
+        throw e as Error;
+      }
+    }
+    Logger.info(TAG, `章节更新检测完成: 查询${numericBids.length}部, 返回${merged.length}条`);
+    return merged;
   }
 
   /**
@@ -409,10 +676,7 @@ export class NoyAcgSource implements IComicSource, AccountFavoritePort, Leaderbo
     }
   }
 
-  /**
-   * 分类目录（Phase 14-Q）：POST /api/bigtaglist，空表单。
-   * 响应 { status, data: [{tag, search, cover}] }；cover 是漫画 Bid，不是分类 ID。
-   */
+  /** 分类目录（Phase 14-Q）：POST /api/bigtaglist，空表单。 */
   async fetchBigTags(): Promise<BigTagItem[]> {
     const resp: RawBigTagEnvelope =
       await this.http.postForm<RawBigTagEnvelope>('/api/bigtaglist', {});
@@ -427,6 +691,21 @@ export class NoyAcgSource implements IComicSource, AccountFavoritePort, Leaderbo
     }
   }
 
+  /** 随机推荐 20 本漫画（Phase 16C）：POST /api/v4/book/random，空表单。 */
+  async fetchRandomBooks(): Promise<Comic[]> {
+    const resp: RawRandomBooksEnvelope =
+      await this.http.postForm<RawRandomBooksEnvelope>('/api/v4/book/random', {});
+    try {
+      const books: Comic[] = parseRandomBooks(resp);
+      Logger.info(TAG, `随机推荐: ${books.length} 部`);
+      return books;
+    } catch (e) {
+      this.reportAuthFailure(e);
+      Logger.warn(TAG, `随机推荐解析失败: ${(e as Error).message}`);
+      throw e as Error;
+    }
+  }
+
   /**
    * 业务请求发现会话失效时统一上报全局认证状态（四处调用点共用，避免判定逻辑漂移）。
    * Phase 11 审计：判定收口到 `notifyIfSessionExpired()` 纯函数，只认
@@ -437,6 +716,7 @@ export class NoyAcgSource implements IComicSource, AccountFavoritePort, Leaderbo
    */
   private reportAuthFailure(e: Object): void {
     notifyIfSessionExpired(e, () => {
+      this.clearFavoriteClassCache();
       AuthManager.getInstance().notifySessionExpired();
     });
   }

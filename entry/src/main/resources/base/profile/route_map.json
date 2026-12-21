@@ -167,6 +167,14 @@
       "data": {
         "description": "离线阅读页面（聚合已下载漫画与章节离线阅读）"
       }
+    },
+    {
+      "name": "PointsStorePage",
+      "pageSourceFile": "src/main/ets/pages/PointsStorePage.ets",
+      "buildFunction": "PointsStorePageBuilder",
+      "data": {
+        "description": "积分商店与积分流水页（商品兑换 / 流水明细）"
+      }
     }
   ]
 }

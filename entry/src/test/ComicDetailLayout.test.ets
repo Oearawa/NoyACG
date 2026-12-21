@@ -135,7 +135,7 @@ export default function comicDetailLayoutTest() {
       source = new PaginatedCommentStubSource();
       store = new InMemoryReadingStore();
       favPort = new StubAccountFavPort();
-      vm = new ComicDetailViewModel(source, store, undefined, favPort);
+      vm = new ComicDetailViewModel(source, store, undefined, favPort, undefined, (): boolean => true);
       source.detail = parseBookDetailJson(BOOK_DETAIL_FULL_DERIVED, '900201');
     });
 

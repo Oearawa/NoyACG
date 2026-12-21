@@ -36,6 +36,9 @@ export class AuthManager {
   private repo: AuthRepository;
   /** 进行中的会话恢复任务（并发调用共享同一 Promise，避免重复请求） */
   private restoreTask?: Promise<void>;
+  /** 账号变更/登出/会话失效清理监听器（避免与数据源层循环依赖） */
+  private sessionResetListeners: Array<() => void> = [];
+  private lastUserUid: string = '';
 
   constructor(repo?: AuthRepository) {
     this.repo = repo ?? new AuthRepository(HttpManager.getInstance(), HttpManager.getInstance());
@@ -95,13 +98,36 @@ export class AuthManager {
     }
   }
 
+  /** 注册账号切换/登出/会话失效时的缓存清理回调 */
+  addSessionResetListener(listener: () => void): void {
+    if (this.sessionResetListeners.indexOf(listener) < 0) {
+      this.sessionResetListeners.push(listener);
+    }
+  }
+
+  private notifySessionReset(): void {
+    for (let i = 0; i < this.sessionResetListeners.length; i++) {
+      try {
+        this.sessionResetListeners[i]();
+      } catch (_e) {
+        // 清理回调失败不阻断认证状态转换
+      }
+    }
+  }
+
   /**
-   * 统一写入口（Phase 14-R）：账号状态变化时同步「标签黑名单作用域」。
-   * 所有 user 赋值都必须走这里，否则会出现「A 用户的屏蔽规则留给 B 用户」。
+   * 统一写入口（Phase 14-R）：账号状态变化时同步「标签黑名单作用域」并通知业务缓存清理。
+   * 所有 user 赋值都必须走这里，否则会出现「A 用户的屏蔽规则/分类缓存留给 B 用户」。
    */
   private setUser(next: AuthUser | null): void {
+    const nextUid: string = next === null ? '' : next.uid;
+    const accountChanged: boolean = this.lastUserUid !== nextUid;
+    this.lastUserUid = nextUid;
     this.user = next;
-    PreferenceManager.getInstance().applyBlockedTagScope(next === null ? '' : next.uid);
+    PreferenceManager.getInstance().applyBlockedTagScope(nextUid);
+    if (next === null || accountChanged) {
+      this.notifySessionReset();
+    }
   }
 
   private async doRestore(): Promise<void> {

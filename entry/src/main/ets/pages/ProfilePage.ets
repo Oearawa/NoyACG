@@ -26,10 +26,17 @@ import {
   DAILY_ACTIONS,
   SETTINGS_ENTRY,
   SHELF_ENTRY,
+  POINTS_STORE_ENTRY,
   OFFLINE_BOOKS_ENTRY,
   ROUTE_ABOUT,
-  ROUTE_LOGIN
+  ROUTE_LOGIN,
+  ROUTE_POINTS_STORE
 } from '../model/ProfileMenu';
+import {
+  CommunityDraftImage,
+  pickSingleImageToCache,
+  removeCachedTempFile
+} from '../utils/CommunityMediaHelper';
 import { AuthManager } from '../utils/AuthManager';
 import { DailySignInManager } from '../utils/DailySignInManager';
 import { AuthStatus } from '../api/AuthTypes';
@@ -77,7 +84,7 @@ export function formatDeviceModelOnly(productModel?: string, marketName?: string
   return market !== '' ? market : '—';
 }
 /** 版本号兜底值（与 AppScope/app.json5 的 versionName 保持一致） */
-const VERSION_FALLBACK: string = '1.0.1';
+const VERSION_FALLBACK: string = '1.0.2';
 /** 卡片统一圆角 */
 const CARD_RADIUS: number = 16;
 /** 卡片统一内边距 */
@@ -108,9 +115,15 @@ export struct ProfileBody {
   @Local userVm: UserViewModel = new UserViewModel();
   /** 应用版本（来自包信息，读取失败回退常量） */
   @Local appVersion: string = VERSION_FALLBACK;
-  /** 头像 / 徽章可渲染地址（经统一图片防腐层解析） */
+  /** 头像 / 背景 / 徽章可渲染地址（经统一图片防腐层解析） */
   @Local avatarUri: string = '';
+  @Local bgUri: string = '';
   @Local badgeUris: string[] = [];
+  @Local allBadgeUris: string[] = [];
+  /** 徽章管理 Sheet 显隐 */
+  @Local private showBadgeSheet: boolean = false;
+  /** 装扮菜单 Sheet 显隐（更换头像 / 更换背景） */
+  @Local private showProfileAssetSheet: boolean = false;
   /** 认证单例（@ObservedV2：登录/退出后资料卡自动刷新） */
   private auth: AuthManager = AuthManager.getInstance();
   @Local private signInMgr: DailySignInManager = DailySignInManager.getInstance();
@@ -175,16 +188,75 @@ export struct ProfileBody {
     const info = this.userVm.userInfo;
     if (info === null) {
       this.avatarUri = '';
+      this.bgUri = '';
       this.badgeUris = [];
+      this.allBadgeUris = [];
       return;
     }
     this.avatarUri = await this.safeImage(info.avatarUrl);
+    this.bgUri = await this.safeImage(info.bgUrl);
     const uris: string[] = [];
     for (let i = 0; i < this.userVm.badges.length; i++) {
       const badge: UserBadge = this.userVm.badges[i];
       uris.push(await this.safeImage(badge.minImg !== '' ? badge.minImg : badge.img));
     }
     this.badgeUris = uris;
+    const allUris: string[] = [];
+    for (let i = 0; i < this.userVm.allBadges.length; i++) {
+      const badge: UserBadge = this.userVm.allBadges[i];
+      allUris.push(await this.safeImage(badge.minImg !== '' ? badge.minImg : badge.img));
+    }
+    this.allBadgeUris = allUris;
+  }
+
+  private async handlePickAndUpload(kind: 'avatar' | 'bg'): Promise<void> {
+    this.showProfileAssetSheet = false;
+    if (!this.isAuthenticated() || this.userVm.uploadingAsset) {
+      return;
+    }
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (ctx === undefined) {
+      return;
+    }
+    let picked: CommunityDraftImage | null = null;
+    try {
+      picked = await pickSingleImageToCache(ctx, kind);
+      if (picked === null) {
+        return;
+      }
+      this.toast(this.lm.getString($r('app.string.profile_uploading_asset'), '正在上传图片...'));
+      const ok: boolean = kind === 'avatar'
+        ? await this.userVm.uploadAvatar(picked.cachePath, picked.contentType)
+        : await this.userVm.uploadBackground(picked.cachePath, picked.contentType);
+      if (ok) {
+        await this.resolveImages();
+        this.toast(kind === 'avatar'
+          ? this.lm.getString($r('app.string.profile_avatar_updated'), '头像已更新')
+          : this.lm.getString($r('app.string.profile_bg_updated'), '背景图已更新'));
+      } else {
+        this.toast(this.lm.getString($r('app.string.profile_upload_failed'), '上传失败，请稍后重试'));
+      }
+    } catch (e) {
+      Logger.warn(TAG, `选图或上传失败: ${(e as Error).message}`);
+      this.toast(this.lm.getString($r('app.string.profile_upload_failed'), '上传失败，请稍后重试'));
+    } finally {
+      if (picked !== null) {
+        removeCachedTempFile(picked.cachePath);
+      }
+    }
+  }
+
+  private handleToggleBadge(badge: UserBadge): void {
+    this.userVm.toggleBadge(badge.id).then((ok: boolean) => {
+      if (ok) {
+        void this.resolveImages();
+        this.toast(this.userVm.isBadgeWorn(badge.id)
+          ? this.lm.getString($r('app.string.profile_badge_worn'), '已佩戴徽章')
+          : this.lm.getString($r('app.string.profile_badge_removed'), '已取消佩戴'));
+      } else if (this.userVm.assetNotice !== '') {
+        this.toast(this.lm.getString($r('app.string.profile_badge_failed'), '徽章切换失败，请稍后重试'));
+      }
+    });
   }
 
   /** 图片走统一缓存层（带 Referer、沙盒缓存）；失败降级直连，绝不阻断其它内容 */
@@ -352,6 +424,16 @@ export struct ProfileBody {
           color: resolveBarDividerColor(this.theme.isDark)
         })
         .clip(true)
+        .onClick(() => {
+          if (this.isAuthenticated()) {
+            this.showProfileAssetSheet = true;
+          }
+        })
+        .bindSheet(this.showProfileAssetSheet!!, this.ProfileAssetSheet(), {
+          height: SheetSize.FIT_CONTENT,
+          showClose: true,
+          title: { title: this.lm.getString($r('app.string.profile_asset_sheet_title'), '装扮设置') }
+        })
 
         Column({ space: 3 }) {
           Text(this.displayName())
@@ -364,11 +446,44 @@ export struct ProfileBody {
             .fontSize(ThemeFonts.CAPTION + 1)
             .fontColor(ThemeColors.TEXT_MUTED)
             .maxLines(1)
-          if (this.userVm.badges.length > 0) {
+          if (this.userVm.badges.length > 0 || (this.isAuthenticated() && this.userVm.allBadges.length > 0)) {
             this.BadgeRow()
           }
+          if (this.isAuthenticated() && this.userVm.userInfo !== null) {
+            Row({ space: 6 }) {
+              Text(this.lm.getString(
+                $r('app.string.profile_points_fmt'),
+                '积分 %s',
+                String(this.userVm.userInfo.integral)
+              ))
+                .fontSize(ThemeFonts.CAPTION)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.PRIMARY)
+                .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                .backgroundColor(ThemeColors.SURFACE)
+                .borderRadius(10)
+                .onClick(() => {
+                  this.openRoute(ROUTE_POINTS_STORE);
+                })
+
+              if (this.userVm.allBadges.length > 0) {
+                Text($r('app.string.profile_badge_manage'))
+                  .fontSize(ThemeFonts.CAPTION)
+                  .fontColor(ThemeColors.TEXT_SECONDARY)
+                  .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                  .backgroundColor(ThemeColors.SURFACE)
+                  .borderRadius(10)
+                  .onClick(() => {
+                    this.showBadgeSheet = true;
+                  })
+              }
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Start)
+            .margin({ top: 2 })
+          }
         }
-        .alignItems(LIST_ROW_LAYOUT.textColumnAlign)
+        .alignItems(HorizontalAlign.Start)
         .layoutWeight(LIST_ROW_LAYOUT.textColumnWeight)
 
         if (this.isAuthenticated()) {
@@ -489,9 +604,121 @@ export struct ProfileBody {
       color: resolveBarDividerColor(this.theme.isDark)
     })
     .borderRadius(CARD_RADIUS)
+    .bindSheet(this.showBadgeSheet!!, this.BadgeManageSheet(), {
+      height: SheetSize.MEDIUM,
+      showClose: true,
+      title: { title: this.lm.getString($r('app.string.profile_badge_manage'), '徽章佩戴') }
+    })
   }
 
-  /** 佩戴徽章（按服务端 show 顺序，最多 3 个，避免撑破一行） */
+  @Builder
+  ProfileAssetSheet() {
+    Column({ space: 10 }) {
+      Row() {
+        Text($r('app.string.profile_change_avatar'))
+          .fontSize(15)
+          .fontColor(ThemeColors.TEXT_STRONG)
+          .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([ThemeColors.TEXT_MUTED])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+      .borderRadius(12)
+      .backgroundColor(ThemeColors.SURFACE)
+      .onClick(() => {
+        void this.handlePickAndUpload('avatar');
+      })
+
+      Row() {
+        Text($r('app.string.profile_change_bg'))
+          .fontSize(15)
+          .fontColor(ThemeColors.TEXT_STRONG)
+          .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([ThemeColors.TEXT_MUTED])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+      .borderRadius(12)
+      .backgroundColor(ThemeColors.SURFACE)
+      .onClick(() => {
+        void this.handlePickAndUpload('bg');
+      })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+  }
+
+  @Builder
+  BadgeManageSheet() {
+    Column({ space: 8 }) {
+      if (this.userVm.allBadges.length === 0) {
+        Text($r('app.string.profile_badge_empty'))
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.TEXT_SECONDARY)
+          .padding({ top: 24 })
+      } else {
+        List({ space: 8 }) {
+          ForEach(this.userVm.allBadges, (badge: UserBadge, idx: number) => {
+            ListItem() {
+              Row({ space: 12 }) {
+                if (idx < this.allBadgeUris.length && this.allBadgeUris[idx] !== '') {
+                  Image(this.allBadgeUris[idx])
+                    .width(28)
+                    .height(28)
+                    .objectFit(ImageFit.Contain)
+                }
+                Column({ space: 2 }) {
+                  Text(badge.name)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(ThemeColors.TEXT_STRONG)
+                  if (badge.des !== '') {
+                    Text(badge.des)
+                      .fontSize(11)
+                      .fontColor(ThemeColors.TEXT_SECONDARY)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                Text(this.userVm.isBadgeWorn(badge.id)
+                  ? $r('app.string.profile_badge_status_worn')
+                  : $r('app.string.profile_badge_status_wear'))
+                  .fontSize(12)
+                  .fontColor(this.userVm.isBadgeWorn(badge.id) ? ThemeColors.ON_PRIMARY : ThemeColors.PRIMARY)
+                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                  .borderRadius(12)
+                  .backgroundColor(this.userVm.isBadgeWorn(badge.id) ? ThemeColors.PRIMARY : ThemeColors.SURFACE)
+              }
+              .width('100%')
+              .padding(12)
+              .borderRadius(12)
+              .backgroundColor(ThemeColors.CARD)
+              .opacity(this.userVm.badgeToggling ? 0.6 : 1)
+              .onClick(() => {
+                if (!this.userVm.badgeToggling) {
+                  this.handleToggleBadge(badge);
+                }
+              })
+            }
+          }, (badge: UserBadge) => `${badge.id}_${this.userVm.isBadgeWorn(badge.id) ? 1 : 0}`)
+        }
+        .width('100%')
+        .layoutWeight(1)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 20 })
+  }
+
+  /** 佩戴徽章（按服务端 show 顺序，最多 3 个，点击打开管理弹窗） */
   @Builder
   BadgeRow() {
     Row({ space: 6 }) {
@@ -515,6 +742,11 @@ export struct ProfileBody {
       }, (badge: UserBadge) => badge.id)
     }
     .width('100%')
+    .onClick(() => {
+      if (this.isAuthenticated() && this.userVm.allBadges.length > 0) {
+        this.showBadgeSheet = true;
+      }
+    })
   }
 
   // ==================== 日常功能入口 ====================
@@ -540,6 +772,11 @@ export struct ProfileBody {
             .strokeWidth(1)
             .margin({ left: 62, right: CARD_PADDING })
           this.ActionRow(SHELF_ENTRY)
+          Divider()
+            .color(ThemeColors.DIVIDER)
+            .strokeWidth(1)
+            .margin({ left: 62, right: CARD_PADDING })
+          this.ActionRow(POINTS_STORE_ENTRY)
         }
         if (index === DAILY_ACTIONS.length - 1) {
           Divider()

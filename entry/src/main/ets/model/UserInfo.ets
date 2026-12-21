@@ -28,6 +28,8 @@ export class UserInfo {
   @Trace createdAt: string = '';
   /** 评论数（CommentLen；仅存档，无明确展示需求） */
   @Trace commentCount: number = 0;
+  /** 积分余额（userinfo.Integral；Phase 16D 用于积分商店展示） */
+  @Trace integral: number = 0;
 
   constructor() {
   }

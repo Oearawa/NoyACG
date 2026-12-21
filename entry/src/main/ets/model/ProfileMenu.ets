@@ -64,6 +64,8 @@ export const ROUTE_BLOCKED_TAGS: string = 'BlockedTagsPage';
 export const ROUTE_CACHE_SETTINGS: string = 'CacheSettingsPage';
 export const ROUTE_DIAGNOSTIC_LOG: string = 'DiagnosticLogPage';
 export const ROUTE_NETWORK_LOG: string = 'NetworkLogPage';
+/** Phase 16D：积分商店与流水页面 */
+export const ROUTE_POINTS_STORE: string = 'PointsStorePage';
 
 /**
  * 第一层「日常功能」三项（顺序即渲染顺序）。
@@ -100,7 +102,13 @@ export const OFFLINE_BOOKS_ENTRY: ProfileMenuEntry =
 export const SHELF_ENTRY: ProfileMenuEntry =
   new ProfileMenuEntry('shelf', 'sys.symbol.bookmark', $r('sys.symbol.bookmark'),
     $r('app.string.menu_shelf'), $r('app.string.menu_shelf_desc'),
-    '我的收藏', '账号收藏与本地书架管理', ROUTE_SHELF);
+    '我的收藏', '账号收藏与分类管理', ROUTE_SHELF);
+
+/** 个人中心并列「积分商店」入口（独立路由 PointsStorePage） */
+export const POINTS_STORE_ENTRY: ProfileMenuEntry =
+  new ProfileMenuEntry('points_store', 'sys.symbol.bag', $r('sys.symbol.bag'),
+    $r('app.string.menu_points_store'), $r('app.string.menu_points_store_desc'),
+    '积分商店', '积分流水与商品兑换', ROUTE_POINTS_STORE);
 
 /** 第一层全部导航入口（三项目常功能；设置入口单独渲染，不计入本表） */
 export function allProfileEntries(): ProfileMenuEntry[] {

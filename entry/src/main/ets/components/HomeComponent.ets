@@ -46,7 +46,7 @@ import { ViewportState } from '../utils/ViewportState';
 import { mainTabBottomClearanceVp } from '../utils/BottomInset';
 import { compactTopBarTotalHeightVp } from '../utils/TopBarViewport';
 import { shouldShowHomeTopEntries, sideRailContentLeftPaddingVp } from '../utils/SideGroupLayout';
-import { ThemeColors, ThemeDims } from '../utils/Theme';
+import { ThemeColors, ThemeDims, ThemeFonts } from '../utils/Theme';
 import { Logger } from '../utils/Logger';
 import { prefetchComicsAround, cancelPrefetch } from '../utils/ImagePrefetch';
 import { ContentRatingPolicy } from '../utils/ContentRatingPolicy';
@@ -113,6 +113,7 @@ export struct HomeComponent {
     if (this.active && this.isTopRoute &&
       this.vm.committedRatingRevision !== this.ratingPolicy.revision) {
       this.vm.reloadAllSections('SILENT_SYNC', true);
+      void this.vm.loadRandomBooks(true);
     }
   }
 
@@ -132,6 +133,7 @@ export struct HomeComponent {
     ViewportState.getInstance().addListener(this.syncViewport);
     this.syncViewport();
     this.vm.reloadAllSections('INITIAL', true);
+    void this.vm.loadRandomBooks();
   }
 
   aboutToDisappear(): void {
@@ -202,6 +204,7 @@ export struct HomeComponent {
       }
       .onRefreshing(() => {
         this.vm.onPullToRefresh(true);
+        void this.vm.loadRandomBooks(true);
       })
       .layoutWeight(1)
       .width('100%')
@@ -315,6 +318,9 @@ export struct HomeComponent {
           this.HorizontalPosterRow()
         }
 
+        // 随机推荐区块（Phase 16C：支持「换一批」防抖刷新与局部错误降级）
+        this.RandomSection()
+
         // 底部留白：与底栏悬浮高度同源（侧栏形态下只留系统导航避让，不再预留底栏空间）
         Column()
           .width('100%')
@@ -334,6 +340,116 @@ export struct HomeComponent {
     .onScroll((xOffset: number, yOffset: number): void => {
       this.onHomeScroll(yOffset);
     })
+  }
+
+  /** 随机推荐区块（Phase 16C） */
+  @Builder
+  RandomSection() {
+    Column() {
+      Row({ space: ThemeDims.SPACE_M }) {
+        Text($r('app.string.home_section_random'))
+          .fontSize(ThemeFonts.TITLE_SECTION)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeColors.TEXT_STRONG)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        Row({ space: 4 }) {
+          if (this.vm.randomLoading) {
+            LoadingProgress().width(13).height(13).color(ThemeColors.PRIMARY)
+          } else {
+            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+              .fontSize(13)
+              .fontColor([ThemeColors.PRIMARY])
+          }
+          Text($r('app.string.home_random_refresh'))
+            .fontSize(ThemeFonts.BODY_SMALL)
+            .fontColor(ThemeColors.PRIMARY)
+        }
+        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+        .backgroundColor(ThemeColors.SURFACE)
+        .borderRadius(12)
+        .opacity(this.vm.randomLoading ? 0.6 : 1.0)
+        .onClick(() => {
+          if (!this.vm.randomLoading) {
+            void this.vm.loadRandomBooks();
+          }
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .padding({
+        left: ThemeDims.PAGE_PADDING + this.sideRailStartInsetVp(),
+        right: ThemeDims.PAGE_PADDING,
+        top: ThemeDims.SPACE_L,
+        bottom: ThemeDims.SPACE_M
+      })
+
+      if (this.vm.randomLoading && this.vm.randomCount === 0) {
+        Row({ space: ThemeDims.GRID_GAP }) {
+          ForEach([0, 1, 2], (idx: number) => {
+            Column()
+              .width(this.posterWidth())
+              .height(this.posterHeight())
+              .borderRadius(ThemeDims.RADIUS_CARD)
+              .backgroundColor(ThemeColors.SURFACE)
+          }, (idx: number) => `rand_sk_${idx}`)
+        }
+        .width('100%')
+        .height(this.posterHeight())
+        .padding({
+          left: ThemeDims.PAGE_PADDING + this.sideRailStartInsetVp(),
+          right: ThemeDims.PAGE_PADDING
+        })
+        .clip(true)
+      } else if (this.vm.randomError !== '' && this.vm.randomCount === 0) {
+        Row({ space: 8 }) {
+          Text($r('app.string.home_random_load_failed'))
+            .fontSize(ThemeFonts.BODY_SMALL)
+            .fontColor(ThemeColors.TEXT_SECONDARY)
+          Text($r('app.string.common_retry'))
+            .fontSize(ThemeFonts.BODY_SMALL)
+            .fontColor(ThemeColors.PRIMARY)
+            .onClick(() => {
+              void this.vm.loadRandomBooks();
+            })
+        }
+        .width('100%')
+        .padding({
+          left: ThemeDims.PAGE_PADDING + this.sideRailStartInsetVp(),
+          right: ThemeDims.PAGE_PADDING,
+          top: 12,
+          bottom: 12
+        })
+      } else if (this.vm.randomCount > 0) {
+        List({ space: ThemeDims.GRID_GAP }) {
+          LazyForEach(this.vm.randomSource, (item: Comic) => {
+            ListItem() {
+              ComicPosterCard({
+                comic: item,
+                cardWidth: this.posterWidth(),
+                cardHeight: this.posterHeight()
+              })
+            }
+            .width(this.posterWidth())
+            .height(this.posterHeight())
+          }, (item: Comic): string => `rand_${item.id}_${this.vm.randomRevision}`)
+        }
+        .listDirection(Axis.Horizontal)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .cachedCount(2)
+        .padding({
+          left: ThemeDims.PAGE_PADDING + this.sideRailStartInsetVp(),
+          right: ThemeDims.PAGE_PADDING
+        })
+        .width('100%')
+        .height(this.posterHeight())
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   /** 横向海报行（懒加载，右侧自然露出半张）—— 最新推荐书单 */
