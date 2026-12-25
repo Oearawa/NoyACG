@@ -14,8 +14,8 @@ const TAG: string = 'AppUpdateChecker';
 
 export const GITHUB_REPO_OWNER: string = 'Oearawa';
 export const GITHUB_REPO_NAME: string = 'NoyACG';
-export const APP_VERSION_NAME: string = '1.0.2';
-export const APP_VERSION_CODE: number = 1000002;
+export const APP_VERSION_NAME: string = '1.0.3';
+export const APP_VERSION_CODE: number = 1000003;
 export const GITHUB_REPO_URL: string = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`;
 export const GITHUB_RELEASES_URL: string = `${GITHUB_REPO_URL}/releases`;
 export const GITHUB_LATEST_RELEASE_API: string =

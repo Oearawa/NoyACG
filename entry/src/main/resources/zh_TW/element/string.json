@@ -2601,6 +2601,22 @@
       "value": "兌換"
     },
     {
+      "name": "store_action_redeemed",
+      "value": "已兌換"
+    },
+    {
+      "name": "store_action_sold_out",
+      "value": "已兌完"
+    },
+    {
+      "name": "store_owned_until_fmt",
+      "value": "有效期至 %s"
+    },
+    {
+      "name": "store_owned_count_fmt",
+      "value": "已擁有 %d"
+    },
+    {
       "name": "store_buy_confirm_title",
       "value": "確認兌換"
     },
@@ -2639,6 +2655,182 @@
     {
       "name": "menu_points_store_desc",
       "value": "積分明細與商品兌換"
+    },
+    {
+      "name": "stream_tab_anime",
+      "value": "動畫"
+    },
+    {
+      "name": "home_section_anime",
+      "value": "動畫推薦"
+    },
+    {
+      "name": "stream_detail_title",
+      "value": "動畫詳情"
+    },
+    {
+      "name": "stream_episodes_title",
+      "value": "選集"
+    },
+    {
+      "name": "stream_episodes_count_fmt",
+      "value": "%d 集"
+    },
+    {
+      "name": "stream_episodes_empty",
+      "value": "暫無可播放劇集"
+    },
+    {
+      "name": "stream_legacy_unsupported",
+      "value": "暫不支援舊版串流格式"
+    },
+    {
+      "name": "stream_open_external_failed",
+      "value": "無法開啟外部播放器"
+    },
+    {
+      "name": "stream_no_access_title",
+      "value": "需要串流權限"
+    },
+    {
+      "name": "stream_no_access_desc",
+      "value": "目前帳號尚未開通「Noy 流媒體」觀看權限（15 積分/月），前往積分商店開通後即可觀看。"
+    },
+    {
+      "name": "stream_go_points_store",
+      "value": "前往積分商店"
+    },
+    {
+      "name": "stream_recheck_access",
+      "value": "重新檢查"
+    },
+    {
+      "name": "stream_login_prompt",
+      "value": "請先登入 NoyAcg 帳號以瀏覽動畫"
+    },
+    {
+      "name": "stream_list_empty",
+      "value": "暫無動畫內容"
+    },
+    {
+      "name": "stream_favorites_empty_title",
+      "value": "暫無收藏的動畫"
+    },
+    {
+      "name": "stream_favorites_empty_msg",
+      "value": "在動畫詳情頁點擊收藏後會顯示在這裡"
+    },
+    {
+      "name": "stream_action_favorite",
+      "value": "收藏"
+    },
+    {
+      "name": "stream_action_favorited",
+      "value": "已收藏"
+    },
+    {
+      "name": "stream_desc_expand",
+      "value": "展開簡介"
+    },
+    {
+      "name": "stream_desc_collapse",
+      "value": "收起簡介"
+    },
+    {
+      "name": "player_open_external",
+      "value": "外部開啟"
+    },
+    {
+      "name": "player_retry_episode",
+      "value": "重試目前集數"
+    },
+    {
+      "name": "player_open_in_browser",
+      "value": "在瀏覽器中開啟"
+    },
+    {
+      "name": "player_speed",
+      "value": "倍速"
+    },
+    {
+      "name": "player_episodes",
+      "value": "選集"
+    },
+    {
+      "name": "player_prev_episode",
+      "value": "上一集"
+    },
+    {
+      "name": "player_next_episode",
+      "value": "下一集"
+    },
+    {
+      "name": "player_play_failed",
+      "value": "影片播放失敗"
+    },
+    {
+      "name": "player_no_prev_episode",
+      "value": "已經是第一集"
+    },
+    {
+      "name": "player_no_next_episode",
+      "value": "已經是最後一集"
+    },
+    {
+      "name": "stream_resume_play_fmt",
+      "value": "繼續播放 · %1$s %2$s"
+    },
+    {
+      "name": "stream_restart_episode_fmt",
+      "value": "從頭播放 · %s"
+    },
+    {
+      "name": "stream_start_first_episode",
+      "value": "開始播放 · %s"
+    },
+    {
+      "name": "player_locked_toast",
+      "value": "已鎖定螢幕"
+    },
+    {
+      "name": "player_unlocked_toast",
+      "value": "已解鎖螢幕"
+    },
+    {
+      "name": "player_long_press_2x",
+      "value": "2.0x 倍速播放中"
+    },
+    {
+      "name": "player_hud_brightness",
+      "value": "亮度"
+    },
+    {
+      "name": "player_hud_volume",
+      "value": "音量"
+    },
+    {
+      "name": "player_fullscreen",
+      "value": "全螢幕"
+    },
+    {
+      "name": "player_exit_fullscreen",
+      "value": "退出全螢幕"
+    },
+    {
+      "name": "player_auto_next_toast",
+      "value": "即將自動播放下一集"
+    },
+    {
+      "name": "player_lock",
+      "value": "鎖屏"
+    },
+    {
+      "name": "player_unlock",
+      "value": "解鎖"
+    },
+    {
+      "name": "player_seek_preview",
+      "value": "進度預覽"
     }
   ]
 }

@@ -70,6 +70,8 @@ export class Comic {
    * UI 层**禁止**用 `isCompleted !== null` 之外的规则反推状态。
    */
   @Trace isCompleted: boolean | null = null;
+  /** 列表来源标记（搜索接口 stream 结果为 'stream'，其余为空串） */
+  @Trace source: string = '';
 
   constructor(id: string = '', title: string = '', cover: string = '',
     author: string = '', categories: string = '',

@@ -24,6 +24,7 @@ import { Chapter } from '../model/Chapter';
 import { ChapterGroup } from '../model/ChapterGroup';
 import { PageInfo } from '../model/PageInfo';
 import { Bulletin, HomeFeed, StreamItem } from '../model/HomeFeed';
+import { StreamDetail, StreamEpisode, StreamListResult } from '../model/StreamDetail';
 import { AdItem } from '../model/AdItem';
 import { BookRecommend } from '../model/BookRecommend';
 import { BookComment, CommentPage } from '../model/BookComment';
@@ -37,7 +38,7 @@ import {
   MessageCount,
   MessageItem
 } from '../model/Message';
-import { AuthRequiredError, ProtocolError } from '../api/ApiErrors';
+import { AuthRequiredError, ProtocolError, StreamNoAccessError } from '../api/ApiErrors';
 import { Logger } from '../utils/Logger';
 import {
   BigTagItem,
@@ -388,6 +389,7 @@ export function mapSearchItem(raw: RawSearchItem): Comic {
   comic.isCompleted = resolveCompletion(comic.mode, raw.status);
   // 关键词角标只读完整 Ptag（搜索接口里叫 tags），不读 Otag / 标题 / 简介
   comic.ptag = toStringArray(raw.tags);
+  comic.source = typeof raw.source === 'string' ? raw.source : '';
   // latestChapter / updatedAt：搜索响应未提供可信字段，保持空串，不做猜测
   return comic;
 }
@@ -1219,6 +1221,7 @@ export interface RawBulletin {
 /** 动画条目（首方 `stream[]`，小写字段，仅 `v=3` 时存在） */
 export interface RawStreamItem {
   sid?: number | string;
+  version?: number | string;
   name?: string;
   des?: string;
   tags?: string;
@@ -1288,6 +1291,7 @@ function mapStreamItem(raw: RawStreamItem | undefined | null): StreamItem | null
   }
   const item: StreamItem = new StreamItem();
   item.id = id;
+  item.version = toNumber(raw.version);
   item.title = typeof raw.name === 'string' ? raw.name : '';
   item.description = typeof raw.des === 'string' ? raw.des : '';
   item.tags = typeof raw.tags === 'string' ? raw.tags : '';
@@ -2826,9 +2830,15 @@ export interface RawStoreListEnvelope {
   status?: string;
   data?: RawStoreItem[];
   len?: number | string;
-  buy?: number[];
+  buy?: Array<number | string>;
   time?: Record<string, number | string>;
 }
+
+/** 积分商店商品可兑换状态 */
+export type StoreItemBuyState = 'available' | 'purchased' | 'active' | 'sold_out';
+
+/** 区分 Unix 秒时间戳（2001-09-09 起）与次数型小整数持有量的阈值 */
+export const STORE_OWNED_TIMESTAMP_THRESHOLD: number = 1000000000;
 
 /** 归一化积分商店商品 */
 export interface StoreProductItem {
@@ -2845,6 +2855,10 @@ export interface StoreProductItem {
   sort: number;
   /** 账号已拥有状态值（来自 time[id]；0 = 未拥有） */
   ownedValue: number;
+  /** 是否命中一次性已购列表 buy */
+  isPurchased: boolean;
+  /** 时效权益到期日期文本（YYYY-MM-DD）；非时间戳持有量为空串 */
+  ownedUntilText: string;
 }
 
 /** 积分商店分页结果 */
@@ -2853,6 +2867,24 @@ export interface StoreListResult {
   totalLen: number;
   hasMore: boolean;
   ownedMap: Record<string, number>;
+  boughtIds: string[];
+}
+
+/** 判定积分商店商品当前的可兑换状态 */
+export function resolveStoreItemBuyState(
+  item: StoreProductItem,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): StoreItemBuyState {
+  if (item.isPurchased) {
+    return 'purchased';
+  }
+  if (item.ownedValue >= STORE_OWNED_TIMESTAMP_THRESHOLD && item.ownedValue > nowSec) {
+    return 'active';
+  }
+  if (item.amount === 0) {
+    return 'sold_out';
+  }
+  return 'available';
 }
 
 /** 积分商店兑换响应（POST /api/v3/buy_store） */
@@ -2982,6 +3014,17 @@ export function parseStoreList(envelope: RawStoreListEnvelope | undefined,
       ownedMap[k] = v !== undefined && v > 0 ? Math.floor(v) : 0;
     }
   }
+  const boughtIds: string[] = [];
+  const boughtMap: Record<string, boolean> = {};
+  if (Array.isArray(envelope.buy)) {
+    for (let i = 0; i < envelope.buy.length; i++) {
+      const bid: string = toId(envelope.buy[i]).trim();
+      if (bid !== '' && boughtMap[bid] !== true) {
+        boughtMap[bid] = true;
+        boughtIds.push(bid);
+      }
+    }
+  }
   const raw: RawStoreItem[] = Array.isArray(envelope.data) ? envelope.data : [];
   const items: StoreProductItem[] = [];
   for (let i = 0; i < raw.length; i++) {
@@ -2996,6 +3039,10 @@ export function parseStoreList(envelope: RawStoreListEnvelope | undefined,
     const priceRaw: number = toFiniteNumber(entry.price) ?? 0;
     const amountRaw: number | undefined = toFiniteNumber(entry.amount);
     const sortRaw: number = toFiniteNumber(entry.sort) ?? 0;
+    const ownedValue: number = ownedMap[id] ?? 0;
+    const isPurchased: boolean = boughtMap[id] === true;
+    const ownedUntilText: string =
+      ownedValue >= STORE_OWNED_TIMESTAMP_THRESHOLD ? formatTimestamp(ownedValue) : '';
     items.push({
       id: id,
       name: toText(entry.name),
@@ -3005,7 +3052,9 @@ export function parseStoreList(envelope: RawStoreListEnvelope | undefined,
       priceText: formatPointsFromCents(priceRaw, false),
       amount: amountRaw !== undefined ? Math.floor(amountRaw) : -1,
       sort: Math.floor(sortRaw),
-      ownedValue: ownedMap[id] ?? 0
+      ownedValue: ownedValue,
+      isPurchased: isPurchased,
+      ownedUntilText: ownedUntilText
     });
   }
   items.sort((a: StoreProductItem, b: StoreProductItem): number => a.sort - b.sort);
@@ -3015,7 +3064,8 @@ export function parseStoreList(envelope: RawStoreListEnvelope | undefined,
     items: items,
     totalLen: Math.max(0, Math.floor(totalLen)),
     hasMore: hasMore,
-    ownedMap: ownedMap
+    ownedMap: ownedMap,
+    boughtIds: boughtIds
   };
 }
 
@@ -3072,4 +3122,311 @@ export function buildBucketUploadHeaders(): Record<string, string> {
     'origin': 'https://noymanga.com',
     'referer': 'https://noymanga.com/'
   };
+}
+
+// ==================== Phase 17A：流媒体协议层 ====================
+
+/** 服务端返回的流媒体无权限状态值（严禁按会话失效/登出处理） */
+const STATUS_NO_ACCESS: string = 'noAccess';
+
+/**
+ * 统一校验流媒体接口 status：
+ * - `noAccess` → StreamNoAccessError（账号未开通「Noy 流媒體」，不得触发登出）；
+ * - `login` → AuthRequiredError（经 ensureAuthorized 抛出，供上层触发会话过期广播）。
+ */
+function ensureStreamAccessible(status: string | undefined): void {
+  if (status === STATUS_NO_ACCESS) {
+    throw new StreamNoAccessError();
+  }
+  ensureAuthorized(status);
+}
+
+/** POST /api/v3/stream_list 响应结构 */
+export interface RawStreamListEnvelope {
+  status?: string;
+  data?: RawStreamItem[];
+  len?: number | string;
+}
+
+/** stream_info.data.series[] 单集原始结构 */
+export interface RawStreamEpisode {
+  id?: number | string;
+  sid?: number | string;
+  path?: string;
+  sort?: number | string;
+  created_at?: string | number;
+}
+
+/** stream_info.data 原始详情结构 */
+export interface RawStreamDetail {
+  sid?: number | string;
+  version?: number | string;
+  name?: string;
+  des?: string;
+  tags?: string;
+  count?: number | string;
+  up_time?: number | string;
+  f?: boolean | number | string;
+  views?: number | string;
+  favorites?: number | string;
+  domain?: string;
+  series?: RawStreamEpisode[];
+}
+
+/** POST /api/v3/stream_info 响应结构 */
+export interface RawStreamInfoEnvelope {
+  status?: string;
+  data?: RawStreamDetail;
+}
+
+/** POST /api/v3/get_stream_hash 响应结构 */
+export interface RawStreamHashEnvelope {
+  status?: string;
+  hash?: string;
+}
+
+/** POST /api/v3/stream_toggle_fav 响应结构 */
+export interface RawStreamStatusEnvelope {
+  status?: string;
+}
+
+/** POST /api/v4/favorites/stream/get 响应结构 */
+export interface RawStreamFavoritesEnvelope {
+  status?: string;
+  count?: number | string;
+  data?: RawStreamItem[];
+}
+
+function normalizePositivePage(page: number): number {
+  return Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
+}
+
+function normalizeStreamAll(streamAll?: string): string {
+  const trimmed: string = streamAll !== undefined ? streamAll.trim() : '';
+  return trimmed !== '' ? trimmed : '1';
+}
+
+/** 构造流媒体列表表单：page=${p}&stream_all=1 */
+export function buildStreamListForm(page: number, streamAll?: string): string {
+  const p: number = normalizePositivePage(page);
+  const allFlag: string = normalizeStreamAll(streamAll);
+  return `page=${p}&stream_all=${encodeURIComponent(allFlag)}`;
+}
+
+/** 构造流媒体详情表单：sid=...&stream_all=1（仅当 version > 0 时附带 &version=...） */
+export function buildStreamInfoForm(sid: string, version?: number, streamAll?: string): string {
+  const cleanSid: string = sid.trim();
+  const allFlag: string = normalizeStreamAll(streamAll);
+  let form: string = `sid=${encodeURIComponent(cleanSid)}&stream_all=${encodeURIComponent(allFlag)}`;
+  if (version !== undefined && Number.isFinite(version) && version > 0) {
+    form += `&version=${encodeURIComponent(String(Math.floor(version)))}`;
+  }
+  return form;
+}
+
+/** 构造流媒体 hash 表单：sid=...&page=... */
+export function buildStreamHashForm(sid: string, page: number): string {
+  const cleanSid: string = sid.trim();
+  const p: number = normalizePositivePage(page);
+  return `sid=${encodeURIComponent(cleanSid)}&page=${p}`;
+}
+
+/** 构造流媒体收藏切换表单：sid=... */
+export function buildStreamToggleFavForm(sid: string): string {
+  return `sid=${encodeURIComponent(sid.trim())}`;
+}
+
+/** 构造流媒体收藏列表表单：page=...&stream_all=1 */
+export function buildStreamFavoritesForm(page: number, streamAll?: string): string {
+  const p: number = normalizePositivePage(page);
+  const allFlag: string = normalizeStreamAll(streamAll);
+  return `page=${p}&stream_all=${encodeURIComponent(allFlag)}`;
+}
+
+/**
+ * 拼装流媒体播放直链（Phase 17-0 实测确认）：
+ * - 校验 domain 以 http:// 或 https:// 开头且 path 非空；
+ * - 去除 domain 尾部 `/`，确保 path 以 `/` 开头；
+ * - 若 path 尚未包含 `%XX` 百分号编码则执行 encodeURI 并保留 `/`、`[`、`]`；
+ *   若已编码则避免双重编码；
+ * - **严禁**拼接 `?hash=` 或任何 Cookie 参数。
+ */
+export function buildStreamPlayUrl(domain: string, path: string): string {
+  const trimmedDomain: string = typeof domain === 'string' ? domain.trim() : '';
+  const trimmedPath: string = typeof path === 'string' ? path.trim() : '';
+  if (!/^https?:\/\/[^/\s]+/i.test(trimmedDomain) || trimmedPath === '') {
+    return '';
+  }
+  const cleanDomain: string = trimmedDomain.replace(/\/+$/, '');
+  const normalizedPath: string = trimmedPath.startsWith('/') ? trimmedPath : `/${trimmedPath}`;
+  const encodedPath: string = /%[0-9A-Fa-f]{2}/.test(normalizedPath)
+    ? normalizedPath
+    : encodeURI(normalizedPath).replace(/%5B/gi, '[').replace(/%5D/gi, ']');
+  return `${cleanDomain}${encodedPath}`;
+}
+
+/**
+ * 从剧集文件路径提取简洁可读标题：
+ * - 优先识别 `第01集`/`第 13.5 話`、`EP01`/`EP 13.5`、`- 01`/`- 13.5` 等集号，
+ *   统一格式化为 `第 XX 集`；
+ * - 无法识别时回退为 `sort > 0 ? '第 ' + sort + ' 集' : 去掉扩展名后的文件名`。
+ */
+export function formatStreamEpisodeTitle(path: string, sort: number): string {
+  const trimmed: string = typeof path === 'string' ? path.trim() : '';
+  const slashIdx: number = trimmed.lastIndexOf('/');
+  const fileName: string = slashIdx >= 0 ? trimmed.substring(slashIdx + 1) : trimmed;
+  const stem: string = fileName.replace(/\.[a-zA-Z0-9]{2,5}$/, '').trim();
+
+  const cnMatch: RegExpMatchArray | null = stem.match(/第\s*(\d+(?:\.\d+)?)\s*[集話话]/);
+  if (cnMatch !== null && cnMatch[1] !== undefined) {
+    return `第 ${cnMatch[1]} 集`;
+  }
+  const epMatch: RegExpMatchArray | null =
+    stem.match(/(?:^|[\s\[\(._-])EP\.?\s*(\d+(?:\.\d+)?)(?=$|[\s\]\)._-])/i);
+  if (epMatch !== null && epMatch[1] !== undefined) {
+    return `第 ${epMatch[1]} 集`;
+  }
+  const dashMatch: RegExpMatchArray | null =
+    stem.match(/-\s*(\d+(?:\.\d+)?)(?=$|[\s\[\(._])/);
+  if (dashMatch !== null && dashMatch[1] !== undefined) {
+    return `第 ${dashMatch[1]} 集`;
+  }
+
+  if (Number.isFinite(sort) && sort > 0) {
+    return `第 ${sort} 集`;
+  }
+  return stem;
+}
+
+/** 解析流媒体列表响应（POST /api/v3/stream_list） */
+export function parseStreamList(raw: RawStreamListEnvelope | null | undefined,
+  page: number): StreamListResult {
+  if (raw === undefined || raw === null) {
+    throw new ProtocolError('流媒体列表响应为空');
+  }
+  ensureStreamAccessible(raw.status);
+  if (raw.status !== 'ok') {
+    throw new ProtocolError(`流媒体列表返回未知状态: ${raw.status ?? '(空)'}`);
+  }
+  const p: number = normalizePositivePage(page);
+  const items: StreamItem[] = mapStreamList(raw.data);
+  const totalRaw: number | undefined = toFiniteNumber(raw.len);
+  const total: number = totalRaw !== undefined && totalRaw >= 0 ? Math.floor(totalRaw) : items.length;
+  const hasMore: boolean = totalRaw !== undefined && totalRaw > 0
+    ? (items.length > 0 && p * NOY_PAGE_SIZE < total)
+    : items.length >= NOY_PAGE_SIZE;
+  return new StreamListResult(items, total, p, hasMore);
+}
+
+/** 解析流媒体详情响应（POST /api/v3/stream_info），剧集按 sort 升序排列 */
+export function parseStreamInfo(raw: RawStreamInfoEnvelope | null | undefined): StreamDetail {
+  if (raw === undefined || raw === null) {
+    throw new ProtocolError('流媒体详情响应为空');
+  }
+  ensureStreamAccessible(raw.status);
+  if (raw.status !== 'ok') {
+    throw new ProtocolError(`流媒体详情返回未知状态: ${raw.status ?? '(空)'}`);
+  }
+  const d: RawStreamDetail | undefined = raw.data;
+  if (d === undefined || d === null) {
+    throw new ProtocolError('流媒体详情缺少 data 字段');
+  }
+  const sid: string = toId(d.sid);
+  if (sid === '') {
+    throw new ProtocolError('流媒体详情缺少有效的 sid');
+  }
+  const detail: StreamDetail = new StreamDetail();
+  detail.id = sid;
+  detail.version = toNumber(d.version);
+  detail.title = toText(d.name);
+  detail.description = toText(d.des);
+  detail.tags = toText(d.tags);
+  detail.cover = `${NOY_STREAM_ORIGIN}/${sid}/cover.webp`;
+  detail.views = toNumber(d.views);
+  detail.favorites = toNumber(d.favorites);
+  detail.count = toNumber(d.count);
+  detail.favorited = d.f === true || d.f === 1 || d.f === '1' || d.f === 'true';
+  detail.updatedAt = formatTimestamp(d.up_time);
+  detail.domain = toText(d.domain);
+
+  const episodes: StreamEpisode[] = [];
+  if (Array.isArray(d.series)) {
+    for (let i = 0; i < d.series.length; i++) {
+      const entry: RawStreamEpisode = d.series[i];
+      if (entry === undefined || entry === null) {
+        continue;
+      }
+      const epPath: string = toText(entry.path);
+      if (epPath.trim() === '') {
+        continue;
+      }
+      const ep: StreamEpisode = new StreamEpisode();
+      ep.id = toNumber(entry.id);
+      const epSid: string = toId(entry.sid);
+      ep.sid = epSid !== '' ? epSid : sid;
+      ep.path = epPath;
+      ep.sort = toNumber(entry.sort);
+      ep.createdAt = typeof entry.created_at === 'string'
+        ? entry.created_at
+        : formatTimestamp(entry.created_at);
+      ep.displayTitle = formatStreamEpisodeTitle(ep.path, ep.sort);
+      episodes.push(ep);
+    }
+  }
+  episodes.sort((a: StreamEpisode, b: StreamEpisode): number => {
+    if (a.sort !== b.sort) {
+      return a.sort - b.sort;
+    }
+    return a.id - b.id;
+  });
+  detail.series = episodes;
+  return detail;
+}
+
+/** 解析流媒体 hash 响应（POST /api/v3/get_stream_hash） */
+export function parseStreamHash(raw: RawStreamHashEnvelope | null | undefined): string {
+  if (raw === undefined || raw === null) {
+    throw new ProtocolError('流媒体 hash 响应为空');
+  }
+  ensureStreamAccessible(raw.status);
+  if (raw.status !== 'ok') {
+    throw new ProtocolError(`流媒体 hash 返回未知状态: ${raw.status ?? '(空)'}`);
+  }
+  const hash: string = toText(raw.hash).trim();
+  if (hash === '') {
+    throw new ProtocolError('流媒体 hash 为空');
+  }
+  return hash;
+}
+
+/** 解析流媒体收藏切换响应（POST /api/v3/stream_toggle_fav） */
+export function parseStreamToggleFav(raw: RawStreamStatusEnvelope | null | undefined): boolean {
+  if (raw === undefined || raw === null) {
+    throw new ProtocolError('流媒体收藏操作响应为空');
+  }
+  ensureStreamAccessible(raw.status);
+  if (raw.status === 'ok') {
+    return true;
+  }
+  throw new ProtocolError(`流媒体收藏操作返回未知状态: ${raw.status ?? '(空)'}`);
+}
+
+/** 解析流媒体收藏列表响应（POST /api/v4/favorites/stream/get） */
+export function parseStreamFavorites(raw: RawStreamFavoritesEnvelope | null | undefined,
+  page: number): StreamListResult {
+  if (raw === undefined || raw === null) {
+    throw new ProtocolError('流媒体收藏列表响应为空');
+  }
+  ensureStreamAccessible(raw.status);
+  if (raw.status !== 'ok') {
+    throw new ProtocolError(`流媒体收藏列表返回未知状态: ${raw.status ?? '(空)'}`);
+  }
+  const p: number = normalizePositivePage(page);
+  const items: StreamItem[] = mapStreamList(raw.data);
+  const totalRaw: number | undefined = toFiniteNumber(raw.count);
+  const total: number = totalRaw !== undefined && totalRaw >= 0 ? Math.floor(totalRaw) : items.length;
+  const hasMore: boolean = totalRaw !== undefined && totalRaw > 0
+    ? (items.length > 0 && p * NOY_PAGE_SIZE < total)
+    : items.length >= NOY_PAGE_SIZE;
+  return new StreamListResult(items, total, p, hasMore);
 }

@@ -7,6 +7,7 @@ import { HomeComponent } from '../components/HomeComponent';
 import { SymbolGlyphModifier, curves } from '@kit.ArkUI';
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { LatestComponent } from '../components/LatestComponent';
+import { StreamTabComponent } from '../components/StreamTabComponent';
 import { CommunityComponent } from '../components/CommunityComponent';
 import { ShelfComponent } from '../components/ShelfComponent';
 import { ProfileBody } from './ProfilePage';
@@ -91,7 +92,7 @@ struct Index {
     this.tryCheckSignInOnLaunch();
   }
 
-  @Monitor('prefs.navShowLatest', 'prefs.navShowCommunity', 'prefs.navShowShelf')
+  @Monitor('prefs.navShowLatest', 'prefs.navShowAnime', 'prefs.navShowCommunity', 'prefs.navShowShelf')
   onNavPrefsChanged(): void {
     const tabs: NavTabId[] = this.visibleTabs();
     const safeId: NavTabId = resolveSafeSelectedTab(this.currentTabId, tabs);
@@ -103,6 +104,7 @@ struct Index {
   private visibleTabs(): NavTabId[] {
     return resolveVisibleNavTabs({
       showLatest: this.prefs.navShowLatest,
+      showAnime: this.prefs.navShowAnime,
       showCommunity: this.prefs.navShowCommunity,
       showShelf: this.prefs.navShowShelf
     });
@@ -111,6 +113,9 @@ struct Index {
   private tabTitleRes(tabId: NavTabId): Resource {
     if (tabId === 'latest') {
       return $r('app.string.tab_latest');
+    }
+    if (tabId === 'anime') {
+      return $r('app.string.stream_tab_anime');
     }
     if (tabId === 'community') {
       return $r('app.string.tab_community');
@@ -128,6 +133,9 @@ struct Index {
     if (tabId === 'latest') {
       return $r('sys.symbol.clock');
     }
+    if (tabId === 'anime') {
+      return $r('sys.symbol.play_circle');
+    }
     if (tabId === 'community') {
       return $r('sys.symbol.message');
     }
@@ -143,6 +151,9 @@ struct Index {
   private tabSelectedIconRes(tabId: NavTabId): Resource {
     if (tabId === 'latest') {
       return $r('sys.symbol.clock_fill');
+    }
+    if (tabId === 'anime') {
+      return $r('sys.symbol.play_fill');
     }
     if (tabId === 'community') {
       return $r('sys.symbol.message_fill');
@@ -396,6 +407,17 @@ struct Index {
                   }
                   .tabBar(this.BottomItem(this.tabTitleRes('latest'),
                     this.tabIconRes('latest'), this.tabSelectedIconRes('latest')))
+                } else if (tabId === 'anime') {
+                  TabContent() {
+                    Column() {
+                      StreamTabComponent({ active: this.currentTabId === 'anime' })
+                    }
+                    .width('100%')
+                    .height('100%')
+                    .padding({ left: sideRailContentLeftPaddingVp(this.isBottomNav()) })
+                  }
+                  .tabBar(this.BottomItem(this.tabTitleRes('anime'),
+                    this.tabIconRes('anime'), this.tabSelectedIconRes('anime')))
                 } else if (tabId === 'community') {
                   TabContent() {
                     Column() {

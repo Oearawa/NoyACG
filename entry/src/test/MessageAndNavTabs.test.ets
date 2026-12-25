@@ -115,6 +115,17 @@ export default function messageAndNavTabsTest(): void {
       expect(resolveSafeSelectedTab('community', noShelf)).assertEqual('community');
       expect(resolveTabIndexById('profile', noShelf)).assertEqual(3);
       expect(resolveTabIndexById('shelf', noShelf)).assertEqual(0);
+
+      // 开启「动画」导航栏入口后插在「最新」之后；关闭时安全回落 'home'
+      const withAnime: NavTabId[] = resolveVisibleNavTabs({
+        showLatest: true,
+        showAnime: true,
+        showCommunity: true,
+        showShelf: true
+      });
+      expect(withAnime.length).assertEqual(6);
+      expect(withAnime[2]).assertEqual('anime');
+      expect(resolveSafeSelectedTab('anime', allOn)).assertEqual('home');
     });
 
     it('profileShelfEntryTargetsStandaloneShelfPage', 0, () => {

@@ -53,6 +53,7 @@ const KEY_CONTENT_RATING: string = 'content_rating';
 const KEY_COMMUNITY_ADULT_CONFIRMED: string = 'community_adult_confirmed';
 /** 导航栏可配置页签开关（默认全部开启） */
 const KEY_NAV_SHOW_LATEST: string = 'nav_show_latest';
+const KEY_NAV_SHOW_ANIME: string = 'nav_show_anime';
 const KEY_NAV_SHOW_COMMUNITY: string = 'nav_show_community';
 const KEY_NAV_SHOW_SHELF: string = 'nav_show_shelf';
 /** 时间显示格式键（Phase 14-K） */
@@ -196,6 +197,7 @@ export class PreferenceManager {
   @Trace communityAdultConfirmed: boolean = false;
   /** 导航栏自定义页签开关（主页与用户固定开启） */
   @Trace navShowLatest: boolean = true;
+  @Trace navShowAnime: boolean = false;
   @Trace navShowCommunity: boolean = true;
   @Trace navShowShelf: boolean = true;
   /** 时间显示格式（Phase 14-K，默认绝对时间；历史/下载页据此格式化） */
@@ -342,12 +344,17 @@ export class PreferenceManager {
 
     // ---------- 导航栏可配置页签 ----------
     let showLatest: boolean = true;
+    let showAnime: boolean = false;
     let showCommunity: boolean = true;
     let showShelf: boolean = true;
     try {
       const rawLatest: preferences.ValueType = store.getSync(KEY_NAV_SHOW_LATEST, true);
       if (typeof rawLatest === 'boolean') {
         showLatest = rawLatest;
+      }
+      const rawAnime: preferences.ValueType = store.getSync(KEY_NAV_SHOW_ANIME, false);
+      if (typeof rawAnime === 'boolean') {
+        showAnime = rawAnime;
       }
       const rawCommunity: preferences.ValueType = store.getSync(KEY_NAV_SHOW_COMMUNITY, true);
       if (typeof rawCommunity === 'boolean') {
@@ -361,6 +368,7 @@ export class PreferenceManager {
       Logger.warn(TAG, '读取导航栏开关失败，沿用默认全开');
     }
     this.navShowLatest = showLatest;
+    this.navShowAnime = showAnime;
     this.navShowCommunity = showCommunity;
     this.navShowShelf = showShelf;
 
@@ -1072,6 +1080,12 @@ export class PreferenceManager {
     return this.persistBoolPref(KEY_NAV_SHOW_LATEST, next);
   }
 
+  async setNavShowAnime(show: boolean): Promise<boolean> {
+    const next: boolean = Boolean(show);
+    this.navShowAnime = next;
+    return this.persistBoolPref(KEY_NAV_SHOW_ANIME, next);
+  }
+
   async setNavShowCommunity(show: boolean): Promise<boolean> {
     const next: boolean = Boolean(show);
     this.navShowCommunity = next;
@@ -1114,6 +1128,7 @@ export class PreferenceManager {
     this.contentRating = ContentRating.ALL_AGES;
     this.communityAdultConfirmed = false;
     this.navShowLatest = true;
+    this.navShowAnime = false;
     this.navShowCommunity = true;
     this.navShowShelf = true;
     this.timeFormat = TIME_FORMAT_ABSOLUTE;

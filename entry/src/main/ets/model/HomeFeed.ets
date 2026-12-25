@@ -34,6 +34,8 @@ export class Bulletin {
 export class StreamItem {
   /** 剧集 id（sid；封面走 stream CDN，路径用该 id） */
   @Trace id: string = '';
+  /** 剧集版本号（stream_list / stream_info 返回的 version 字段） */
+  @Trace version: number = 0;
   /** 剧名 */
   @Trace title: string = '';
   /** 剧情简介（可能很长，含换行与版权声明） */

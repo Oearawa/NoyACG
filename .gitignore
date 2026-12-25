@@ -20,6 +20,7 @@
 *.log.bak
 *.tmp
 *.p12
+*.p7b
 *.cer
 *.csr
 *.jks
@@ -42,6 +43,7 @@ Thumbs.db
 *AUDIT*
 *SUMMARY*
 *MEMORY*
+/HANDOFF.md
 
 # Morning Star store (process artifact, local only)
 /store.db

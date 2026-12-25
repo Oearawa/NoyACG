@@ -84,7 +84,7 @@ export function formatDeviceModelOnly(productModel?: string, marketName?: string
   return market !== '' ? market : '—';
 }
 /** 版本号兜底值（与 AppScope/app.json5 的 versionName 保持一致） */
-const VERSION_FALLBACK: string = '1.0.2';
+const VERSION_FALLBACK: string = '1.0.3';
 /** 卡片统一圆角 */
 const CARD_RADIUS: number = 16;
 /** 卡片统一内边距 */

@@ -35,7 +35,32 @@ const DB_NAME: string = 'noyacg.db';
  * 本项目不使用破坏性升级：所有表都用 `CREATE TABLE IF NOT EXISTS` 幂等建立，
  * 旧表结构与数据一律保留，`init()` 重复调用也安全（不会在每次进页面时重建）。
  */
-export const DB_SCHEMA_VERSION: number = 3;
+export const DB_SCHEMA_VERSION: number = 4;
+
+/**
+ * 流媒体本地断点续播表 DDL（Phase 17D，导出供静态回归断言）。
+ * 迁移策略：仅追加 CREATE TABLE IF NOT EXISTS，不触碰 Favorite / History / HistoryV2 / DownloadTask。
+ */
+export const STREAM_HISTORY_DDL: string = `CREATE TABLE IF NOT EXISTS StreamHistory (
+        sid TEXT PRIMARY KEY,
+        episode_index INTEGER NOT NULL DEFAULT 0,
+        episode_sort REAL NOT NULL DEFAULT 0,
+        episode_title TEXT NOT NULL DEFAULT '',
+        position_ms INTEGER NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        update_time INTEGER NOT NULL
+      )`;
+
+/** 流媒体断点续播记录（StreamHistory 表行结构） */
+export interface StreamProgressRecord {
+  sid: string;
+  episodeIndex: number;
+  episodeSort: number;
+  episodeTitle: string;
+  positionMs: number;
+  durationMs: number;
+  updateTime: number;
+}
 
 /**
  * 下载任务表 DDL（导出供静态回归断言）。
@@ -196,6 +221,12 @@ export class DatabaseManager implements ReadingStorePort, DownloadRepositoryPort
       await store.executeSql(DOWNLOAD_TASK_DDL);
     } catch (e) {
       throw new Error(`创建 DownloadTask 表失败: ${(e as Error).message}`);
+    }
+    // Phase 17D：流媒体断点续播表（非破坏性幂等建表，不动任何已有表）
+    try {
+      await store.executeSql(STREAM_HISTORY_DDL);
+    } catch (e) {
+      Logger.warn(TAG, `创建 StreamHistory 表失败: ${(e as Error).message}`);
     }
     this.store = store;
     Logger.info(TAG, `数据库初始化完成 (schema v${DB_SCHEMA_VERSION})`);
@@ -699,6 +730,109 @@ export class DatabaseManager implements ReadingStorePort, DownloadRepositoryPort
       }
     }
     return count;
+  }
+
+  // ==================== 流媒体断点续播（Phase 17D） ====================
+
+  /** 保存或覆盖某部动画的播放进度（DB 未就绪时安全忽略） */
+  async saveStreamHistory(record: StreamProgressRecord): Promise<void> {
+    if (record.sid.trim() === '') {
+      return;
+    }
+    try {
+      if (this.initTask !== undefined) {
+        await this.initTask;
+      }
+      const store: relationalStore.RdbStore | undefined = this.store;
+      if (store === undefined) {
+        return;
+      }
+      await store.executeSql(
+        `INSERT OR REPLACE INTO StreamHistory (sid, episode_index, episode_sort, episode_title, position_ms, duration_ms, update_time)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          record.sid.trim(),
+          Math.max(0, Math.floor(record.episodeIndex)),
+          Number.isFinite(record.episodeSort) ? record.episodeSort : 0,
+          record.episodeTitle,
+          Math.max(0, Math.floor(record.positionMs)),
+          Math.max(0, Math.floor(record.durationMs)),
+          Math.floor(record.updateTime > 0 ? record.updateTime : Date.now())
+        ]
+      );
+    } catch (e) {
+      Logger.warn(TAG, `保存 StreamHistory 失败 sid=${record.sid}: ${(e as Error).message}`);
+    }
+  }
+
+  /** 读取某部动画的播放进度（DB 未就绪或无记录返回 null） */
+  async getStreamHistory(sid: string): Promise<StreamProgressRecord | null> {
+    const cleanSid: string = sid.trim();
+    if (cleanSid === '') {
+      return null;
+    }
+    let opened: relationalStore.ResultSet | undefined = undefined;
+    try {
+      if (this.initTask !== undefined) {
+        await this.initTask;
+      }
+      const store: relationalStore.RdbStore | undefined = this.store;
+      if (store === undefined) {
+        return null;
+      }
+      const predicates: relationalStore.RdbPredicates =
+        new relationalStore.RdbPredicates('StreamHistory');
+      predicates.equalTo('sid', cleanSid);
+      const rs: relationalStore.ResultSet = await store.query(predicates);
+      opened = rs;
+      if (!rs.goToFirstRow()) {
+        return null;
+      }
+      return {
+        sid: rs.getString(rs.getColumnIndex('sid')),
+        episodeIndex: rs.getLong(rs.getColumnIndex('episode_index')),
+        episodeSort: rs.getDouble(rs.getColumnIndex('episode_sort')),
+        episodeTitle: rs.getString(rs.getColumnIndex('episode_title')),
+        positionMs: rs.getLong(rs.getColumnIndex('position_ms')),
+        durationMs: rs.getLong(rs.getColumnIndex('duration_ms')),
+        updateTime: rs.getLong(rs.getColumnIndex('update_time'))
+      };
+    } catch (e) {
+      Logger.warn(TAG, `读取 StreamHistory 失败 sid=${cleanSid}: ${(e as Error).message}`);
+      return null;
+    } finally {
+      const toClose: relationalStore.ResultSet | undefined = opened;
+      if (toClose !== undefined) {
+        try {
+          toClose.close();
+        } catch (e) {
+          Logger.warn(TAG, `释放游标失败: ${(e as Error).message}`);
+        }
+      }
+    }
+  }
+
+  /** 删除某部动画的播放进度（DB 未就绪时安全忽略） */
+  async removeStreamHistory(sid: string): Promise<void> {
+    const cleanSid: string = sid.trim();
+    if (cleanSid === '') {
+      return;
+    }
+    try {
+      if (this.initTask !== undefined) {
+        await this.initTask;
+      }
+      const store: relationalStore.RdbStore | undefined = this.store;
+      if (store === undefined) {
+        return;
+      }
+      const predicates: relationalStore.RdbPredicates =
+        new relationalStore.RdbPredicates('StreamHistory');
+      predicates.equalTo('sid', cleanSid);
+      await store.delete(predicates);
+    } catch (e) {
+      Logger.warn(TAG, `删除 StreamHistory 失败 sid=${cleanSid}: ${(e as Error).message}`);
+    }
   }
 
   // ==================== 生命周期 ====================

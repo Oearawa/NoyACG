@@ -10,6 +10,7 @@
  *   `/search?q=<tag>&mode=tag`。本文件只登记**已证据确认**的取值，不做推测扩展。
  */
 import { Comic } from './Comic';
+import { StreamEpisode } from './StreamDetail';
 
 /** 搜索范围：默认（按标题等综合匹配） */
 export const SEARCH_MODE_DEFAULT: string = 'default';
@@ -91,5 +92,67 @@ export class SectionListParam {
   constructor(title: string = '', comics: Comic[] = []) {
     this.title = title;
     this.comics = comics;
+  }
+}
+
+/**
+ * 归一化流媒体 sid（Phase 17B）：
+ * 兼容搜索流媒体结果可能带负号 `-147`，统一转为正整数字符串 `'147'`；
+ * 非纯整数或 <= 0 返回 ''。
+ */
+export function normalizeStreamSid(rawId: string): string {
+  if (typeof rawId !== 'string') {
+    return '';
+  }
+  const trimmed: string = rawId.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    return '';
+  }
+  const digits: string = trimmed.startsWith('-') ? trimmed.substring(1) : trimmed;
+  const parsed: number = Number(digits);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    return '';
+  }
+  return String(parsed);
+}
+
+/** 流媒体详情页路由参数（Phase 17B） */
+export class StreamDetailRouteParam {
+  sid: string = '';
+  version: number = 0;
+  title: string = '';
+  cover: string = '';
+
+  constructor(sid: string = '', version: number = 0, title: string = '', cover: string = '') {
+    this.sid = sid;
+    this.version = version;
+    this.title = title;
+    this.cover = cover;
+  }
+}
+
+/** 原生流媒体播放器路由参数（Phase 17C + Phase 17D 续播位置） */
+export class StreamPlayerRouteParam {
+  sid: string = '';
+  title: string = '';
+  domain: string = '';
+  episodes: StreamEpisode[] = [];
+  initialIndex: number = 0;
+  initialPositionMs: number = 0;
+
+  constructor(
+    sid: string = '',
+    title: string = '',
+    domain: string = '',
+    episodes: StreamEpisode[] = [],
+    initialIndex: number = 0,
+    initialPositionMs: number = 0
+  ) {
+    this.sid = sid;
+    this.title = title;
+    this.domain = domain;
+    this.episodes = episodes;
+    this.initialIndex = initialIndex;
+    this.initialPositionMs = initialPositionMs;
   }
 }

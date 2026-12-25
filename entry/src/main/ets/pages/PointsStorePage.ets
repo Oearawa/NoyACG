@@ -12,9 +12,12 @@ import { AuthRequiredError } from '../api/ApiErrors';
 import { AuthManager } from '../utils/AuthManager';
 import {
   PointRecordItem,
+  STORE_OWNED_TIMESTAMP_THRESHOLD,
   StoreBuyStatus,
+  StoreItemBuyState,
   StoreListResult,
-  StoreProductItem
+  StoreProductItem,
+  resolveStoreItemBuyState
 } from '../source/NoyAcgProtocol';
 import { PageInfo } from '../model/PageInfo';
 import { UserInfo } from '../model/UserInfo';
@@ -130,8 +133,18 @@ export struct PointsStorePage {
     }
   }
 
+  private storeActionLabel(state: StoreItemBuyState): Resource {
+    if (state === 'purchased' || state === 'active') {
+      return $r('app.string.store_action_redeemed');
+    }
+    if (state === 'sold_out') {
+      return $r('app.string.store_action_sold_out');
+    }
+    return $r('app.string.store_action_buy');
+  }
+
   private confirmBuy(item: StoreProductItem): void {
-    if (this.buyingId !== '') {
+    if (this.buyingId !== '' || resolveStoreItemBuyState(item) !== 'available') {
       return;
     }
     this.getUIContext().showAlertDialog({
@@ -157,7 +170,7 @@ export struct PointsStorePage {
   }
 
   private async executeBuy(item: StoreProductItem): Promise<void> {
-    if (this.buyingId !== '') {
+    if (this.buyingId !== '' || resolveStoreItemBuyState(item) !== 'available') {
       return;
     }
     this.buyingId = item.id;
@@ -287,72 +300,97 @@ export struct PointsStorePage {
       List({ space: 10 }) {
         ForEach(this.storeItems, (item: StoreProductItem) => {
           ListItem() {
-            Row({ space: 12 }) {
-              if (item.imageUrl !== '') {
-                MangaImage({ imageUrl: item.imageUrl, coverFill: true })
-                  .width(64)
-                  .height(64)
-                  .borderRadius(8)
-                  .clip(true)
-              }
-              Column({ space: 4 }) {
-                Text(item.name)
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(ThemeColors.TEXT_STRONG)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                if (item.des !== '') {
-                  Text(item.des)
-                    .fontSize(12)
-                    .fontColor(ThemeColors.TEXT_SECONDARY)
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-                Row({ space: 10 }) {
-                  Text(this.lm.getString(
-                    $r('app.string.store_price_fmt'),
-                    '%s 积分',
-                    item.priceText
-                  ))
-                    .fontSize(12)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(ThemeColors.PRIMARY)
-                  if (item.amount >= 0) {
-                    Text(this.lm.getString(
-                      $r('app.string.store_stock_fmt'),
-                      '剩余 %d',
-                      item.amount
-                    ))
-                      .fontSize(11)
-                      .fontColor(ThemeColors.TEXT_MUTED)
-                  }
-                }
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-
-              Button($r('app.string.store_action_buy'))
-                .height(34)
-                .fontSize(12)
-                .enabled(this.buyingId === '' && item.amount !== 0)
-                .onClick(() => {
-                  this.confirmBuy(item);
-                })
-            }
-            .width('100%')
-            .padding(12)
-            .borderRadius(ThemeDims.RADIUS_CARD)
-            .backgroundColor(ThemeColors.CARD)
-            .alignItems(VerticalAlign.Center)
+            this.StoreItemRow(item, resolveStoreItemBuyState(item))
           }
-        }, (item: StoreProductItem) => `${item.id}_${item.amount}_${item.ownedValue}`)
+        }, (item: StoreProductItem) =>
+          `${item.id}_${item.amount}_${item.ownedValue}_${item.isPurchased ? 1 : 0}`)
       }
       .width('100%')
       .layoutWeight(1)
       .padding({ left: ThemeDims.PAGE_PADDING, right: ThemeDims.PAGE_PADDING, bottom: 20 })
       .scrollBar(BarState.Off)
     }
+  }
+
+  @Builder
+  StoreItemRow(item: StoreProductItem, buyState: StoreItemBuyState) {
+    Row({ space: 12 }) {
+      if (item.imageUrl !== '') {
+        MangaImage({ imageUrl: item.imageUrl, coverFill: true })
+          .width(64)
+          .height(64)
+          .borderRadius(8)
+          .clip(true)
+      }
+      Column({ space: 4 }) {
+        Text(item.name)
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeColors.TEXT_STRONG)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (item.des !== '') {
+          Text(item.des)
+            .fontSize(12)
+            .fontColor(ThemeColors.TEXT_SECONDARY)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        Row({ space: 10 }) {
+          Text(this.lm.getString(
+            $r('app.string.store_price_fmt'),
+            '%s 积分',
+            item.priceText
+          ))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeColors.PRIMARY)
+          if (item.amount >= 0) {
+            Text(this.lm.getString(
+              $r('app.string.store_stock_fmt'),
+              '剩余 %d',
+              item.amount
+            ))
+              .fontSize(11)
+              .fontColor(ThemeColors.TEXT_MUTED)
+          }
+        }
+        if (buyState === 'active' && item.ownedUntilText !== '') {
+          Text(this.lm.getString(
+            $r('app.string.store_owned_until_fmt'),
+            '有效期至 %s',
+            item.ownedUntilText
+          ))
+            .fontSize(11)
+            .fontColor(ThemeColors.PRIMARY)
+        } else if (item.ownedValue > 0 && item.ownedValue < STORE_OWNED_TIMESTAMP_THRESHOLD) {
+          Text(this.lm.getString(
+            $r('app.string.store_owned_count_fmt'),
+            '已拥有 %d',
+            item.ownedValue
+          ))
+            .fontSize(11)
+            .fontColor(ThemeColors.TEXT_SECONDARY)
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Button(this.storeActionLabel(buyState))
+        .height(34)
+        .fontSize(12)
+        .backgroundColor(buyState === 'available' ? ThemeColors.PRIMARY : ThemeColors.SURFACE)
+        .fontColor(buyState === 'available' ? ThemeColors.ON_PRIMARY : ThemeColors.TEXT_MUTED)
+        .enabled(buyState === 'available' && this.buyingId === '')
+        .onClick(() => {
+          this.confirmBuy(item);
+        })
+    }
+    .width('100%')
+    .padding(12)
+    .borderRadius(ThemeDims.RADIUS_CARD)
+    .backgroundColor(ThemeColors.CARD)
+    .alignItems(VerticalAlign.Center)
   }
 
   @Builder

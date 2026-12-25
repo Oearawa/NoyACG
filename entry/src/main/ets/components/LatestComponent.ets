@@ -10,11 +10,15 @@
  * - 筛选：全部('') / 已完结(true) / 连载中(false)。
  */
 import { Comic } from '../model/Comic';
+import { StreamItem } from '../model/HomeFeed';
+import { ROUTE_LOGIN, ROUTE_POINTS_STORE } from '../model/ProfileMenu';
 import { HomeViewModel } from '../viewmodel/HomeViewModel';
+import { StreamListViewModel } from '../viewmodel/StreamListViewModel';
 import { ComicListItem } from './ComicListItem';
+import { StreamListRowCard } from './StreamCards';
 import { CapsuleSelect } from './CapsuleSelect';
 import { SegmentSelector } from './SegmentSelector';
-import { ErrorState, LoadingState } from './StatusViews';
+import { EmptyState, ErrorState, LoadingState } from './StatusViews';
 import { SafeAreaManager } from '../utils/SafeAreaManager';
 import { ViewportState } from '../utils/ViewportState';
 import { ResponsiveLayoutMetrics, resolveLayoutPolicy } from '../responsive/LayoutPolicy';
@@ -61,15 +65,16 @@ const FINISHED_OPTIONS: FinishedOption[] = [
 ];
 
 export const LATEST_FINISHED_LABELS: string[] = ['全部', '连载中', '已完结'];
+export const LATEST_TAB_ANIME: number = 4;
 
 export function latestSortLabels(locale: EffectiveLocale): string[] {
   if (locale === 'en-US') {
-    return ['Newest', 'Viewed', 'Liked', 'Rated'];
+    return ['Newest', 'Viewed', 'Liked', 'Rated', 'Anime'];
   }
   if (locale === 'zh-TW') {
-    return ['最新', '最多瀏覽', '最多收藏', '最高評分'];
+    return ['最新', '最多瀏覽', '最多收藏', '最高評分', '動畫'];
   }
-  return ['最新', '最多浏览', '最多收藏', '最高评分'];
+  return ['最新', '最多浏览', '最多收藏', '最高评分', '动画'];
 }
 
 export function latestFinishedLabels(locale: EffectiveLocale): string[] {
@@ -94,6 +99,8 @@ export struct LatestComponent {
     new HomeViewModel(),
     new HomeViewModel()
   ];
+  /** 第 5 分页「动画」流媒体列表视图模型（Phase 17B） */
+  @Local private streamVm: StreamListViewModel = new StreamListViewModel('list');
   /** 状态栏高度 */
   @Local statusBarHeight: number = 36;
   /** 当前排序下标 */
@@ -121,10 +128,15 @@ export struct LatestComponent {
   @Local private ratingPolicy: ContentRatingPolicy = ContentRatingPolicy.getInstance();
 
   private activeVm(): HomeViewModel {
-    return this.tabVms[this.sortIndex];
+    const safeIdx: number = this.sortIndex >= 0 && this.sortIndex < this.tabVms.length ? this.sortIndex : 0;
+    return this.tabVms[safeIdx];
   }
 
   private activateSortTab(index: number): void {
+    if (index === LATEST_TAB_ANIME) {
+      void this.streamVm.ensureLoaded();
+      return;
+    }
     if (index < 0 || index >= this.tabVms.length) {
       return;
     }
@@ -193,6 +205,7 @@ export struct LatestComponent {
         ForEach(SORT_OPTIONS, (opt: SortOption, index: number) => {
           this.SortTabPage(this.tabVms[index])
         }, (opt: SortOption) => opt.value)
+        this.StreamListTabPage()
       }
       .index(this.sortIndex)
       .loop(false)
@@ -262,15 +275,17 @@ export struct LatestComponent {
         .fontWeight(FontWeight.Bold)
         .fontColor(ThemeColors.TEXT_STRONG)
       Blank()
-      CapsuleSelect({
-        label: this.finishedLabel(),
-        options: latestFinishedLabels(this.lm.effectiveLocale),
-        selectedIndex: this.finishedIndex,
-        onSelect: (index: number): void => {
-          this.finishedIndex = index;
-          this.activeVm().setFinished(FINISHED_OPTIONS[index].value);
-        }
-      })
+      if (this.sortIndex !== LATEST_TAB_ANIME) {
+        CapsuleSelect({
+          label: this.finishedLabel(),
+          options: latestFinishedLabels(this.lm.effectiveLocale),
+          selectedIndex: this.finishedIndex,
+          onSelect: (index: number): void => {
+            this.finishedIndex = index;
+            this.activeVm().setFinished(FINISHED_OPTIONS[index].value);
+          }
+        })
+      }
     }
     .width('100%')
     .height(this.statusBarHeight + 52)
@@ -349,6 +364,123 @@ export struct LatestComponent {
         .justifyContent(FlexAlign.Center)
       }
     }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 第 5 分页「动画」流媒体列表（Phase 17B） */
+  @Builder
+  StreamListTabPage() {
+    Refresh({ refreshing: this.streamVm.isManualRefreshing!! }) {
+      Stack() {
+        if (this.streamVm.isLoading && this.streamVm.items.length === 0) {
+          LoadingState()
+        } else if (this.streamVm.needsStreamAccess) {
+          Column({ space: 12 }) {
+            SymbolGlyph($r('sys.symbol.lock'))
+              .fontSize(38)
+              .fontColor([ThemeColors.PRIMARY])
+            Text($r('app.string.stream_no_access_title'))
+              .fontSize(ThemeFonts.TITLE_SECTION)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(ThemeColors.TEXT_STRONG)
+            Text($r('app.string.stream_no_access_desc'))
+              .fontSize(ThemeFonts.BODY_SMALL)
+              .fontColor(ThemeColors.TEXT_SECONDARY)
+              .textAlign(TextAlign.Center)
+              .constraintSize({ maxWidth: 300 })
+            Row({ space: 10 }) {
+              Button($r('app.string.stream_go_points_store'))
+                .height(36)
+                .backgroundColor(ThemeColors.PRIMARY)
+                .fontColor(ThemeColors.ON_PRIMARY)
+                .onClick(() => {
+                  this.pageStack.pushPathByName(ROUTE_POINTS_STORE, null);
+                })
+              Button($r('app.string.stream_recheck_access'))
+                .height(36)
+                .backgroundColor(ThemeColors.SURFACE)
+                .fontColor(ThemeColors.TEXT_STRONG)
+                .onClick(() => {
+                  void this.streamVm.refresh(false);
+                })
+            }
+          }
+          .width('100%')
+          .height('100%')
+          .padding(24)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        } else if (this.streamVm.needsLogin) {
+          ErrorState({
+            message: this.lm.getString($r('app.string.stream_login_prompt'), '请先登录 NoyAcg 账号'),
+            retry: (): void => {
+              void this.streamVm.refresh(false);
+            },
+            showSecondary: true,
+            secondaryText: this.lm.getString($r('app.string.common_go_login'), '去登录'),
+            secondary: (): void => {
+              this.pageStack.pushPathByName(ROUTE_LOGIN, null);
+            }
+          })
+        } else if (this.streamVm.errorMessage !== '' && this.streamVm.items.length === 0) {
+          ErrorState({
+            message: this.streamVm.errorMessage,
+            retry: (): void => {
+              void this.streamVm.refresh(false);
+            }
+          })
+        } else if (this.streamVm.items.length === 0) {
+          EmptyState({
+            icon: $r('sys.symbol.play_circle'),
+            title: this.lm.getString($r('app.string.stream_list_empty'), '暂无动画内容'),
+            message: ''
+          })
+        } else {
+          Column() {
+            List({ space: 10 }) {
+              ForEach(this.streamVm.items, (item: StreamItem) => {
+                ListItem() {
+                  StreamListRowCard({ item: item })
+                }
+              }, (item: StreamItem) => `${item.id}_${item.version}`)
+            }
+            .lanes(this.layout.listLanes, this.layout.listGutterVp)
+            .width('100%')
+            .layoutWeight(1)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+            .padding({ left: 16, right: 16 })
+            .contentEndOffset(this.navEndInset())
+            .onReachEnd(() => {
+              void this.streamVm.loadMore();
+            })
+
+            if (this.streamVm.isLoadingMore) {
+              Row({ space: ThemeDims.SPACE_M }) {
+                LoadingProgress()
+                  .width(20)
+                  .height(20)
+                  .color(ThemeColors.PRIMARY)
+                Text('加载中...')
+                  .fontSize(ThemeFonts.BODY_SMALL)
+                  .fontColor(ThemeColors.TEXT_SECONDARY)
+              }
+              .width('100%')
+              .height(44)
+              .justifyContent(FlexAlign.Center)
+            }
+          }
+          .width('100%')
+          .height('100%')
+        }
+      }
+      .width('100%')
+      .height('100%')
+    }
+    .onRefreshing(() => {
+      void this.streamVm.refresh(true);
+    })
     .width('100%')
     .height('100%')
   }

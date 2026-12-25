@@ -20,6 +20,7 @@
  * 性能：横向 List + LazyForEach（书单）/ ForEach（聚合榜单，条数有限）+ BasicDataSource。
  */
 import { Comic } from '../model/Comic';
+import { StreamItem } from '../model/HomeFeed';
 import { RankPageParam } from '../model/NavParams';
 import {
   HOME_SECTION_READ_DAY,
@@ -32,6 +33,8 @@ import {
   HOME_ROUTE_PERSONALIZED
 } from '../model/LeaderboardModels';
 import { ROUTE_RANK, ROUTE_PERSONALIZED } from '../model/DiscoveryRoutes';
+import { ROUTE_STREAM_LIST } from '../model/ProfileMenu';
+import { StreamPosterCard } from './StreamCards';
 import { LocalizationManager } from '../utils/LocalizationManager';
 import { HomeViewModel } from '../viewmodel/HomeViewModel';
 import { ComicPosterCard } from './ComicPosterCard';
@@ -321,6 +324,11 @@ export struct HomeComponent {
         // 随机推荐区块（Phase 16C：支持「换一批」防抖刷新与局部错误降级）
         this.RandomSection()
 
+        // 动画推荐区块（Phase 17B：仅当 HomeFeed.stream 非空时渲染）
+        if (this.vm.homeFeed !== null && this.vm.homeFeed.stream.length > 0) {
+          this.StreamRecommendSection(this.vm.homeFeed.stream)
+        }
+
         // 底部留白：与底栏悬浮高度同源（侧栏形态下只留系统导航避让，不再预留底栏空间）
         Column()
           .width('100%')
@@ -447,6 +455,44 @@ export struct HomeComponent {
         .width('100%')
         .height(this.posterHeight())
       }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  /** 动画推荐横向滚动区块（Phase 17B） */
+  @Builder
+  StreamRecommendSection(streams: StreamItem[]) {
+    Column() {
+      SectionHeader({
+        title: $r('app.string.home_section_anime'),
+        showMore: true,
+        leadingPaddingVp: ThemeDims.PAGE_PADDING + this.sideRailStartInsetVp(),
+        onMore: (): void => {
+          this.pageStack.pushPathByName(ROUTE_STREAM_LIST, null);
+        }
+      })
+      List({ space: ThemeDims.GRID_GAP }) {
+        ForEach(streams, (item: StreamItem) => {
+          ListItem() {
+            StreamPosterCard({
+              item: item,
+              cardWidth: this.posterWidth(),
+              coverHeight: this.posterHeight(),
+              titleMaxLines: 1,
+              coverBgColor: ThemeColors.SURFACE
+            })
+          }
+        }, (item: StreamItem) => `stream_${item.id}_${item.version}`)
+      }
+      .listDirection(Axis.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .padding({
+        left: ThemeDims.PAGE_PADDING + this.sideRailStartInsetVp(),
+        right: ThemeDims.PAGE_PADDING
+      })
+      .width('100%')
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)

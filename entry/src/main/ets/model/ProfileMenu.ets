@@ -66,6 +66,12 @@ export const ROUTE_DIAGNOSTIC_LOG: string = 'DiagnosticLogPage';
 export const ROUTE_NETWORK_LOG: string = 'NetworkLogPage';
 /** Phase 16D：积分商店与流水页面 */
 export const ROUTE_POINTS_STORE: string = 'PointsStorePage';
+/** Phase 17B：动画详情与选集页面 */
+export const ROUTE_STREAM_DETAIL: string = 'StreamDetailPage';
+/** 动画列表独立页面（首页「更多」跳转目标） */
+export const ROUTE_STREAM_LIST: string = 'StreamListPage';
+/** Phase 17C：原生流媒体播放器页面 */
+export const ROUTE_STREAM_PLAYER: string = 'StreamPlayerPage';
 
 /**
  * 第一层「日常功能」三项（顺序即渲染顺序）。

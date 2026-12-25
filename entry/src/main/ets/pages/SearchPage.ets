@@ -9,7 +9,9 @@
 import { HdsNavDestination } from '@kit.UIDesignKit';
 import { uiMaterial } from '@kit.ArkUI';
 import { Comic } from '../model/Comic';
-import { SearchParam, SEARCH_MODE_DEFAULT } from '../model/NavParams';
+import { SearchParam, SEARCH_MODE_DEFAULT, StreamDetailRouteParam, normalizeStreamSid } from '../model/NavParams';
+import { ROUTE_STREAM_DETAIL } from '../model/ProfileMenu';
+import { NOY_STREAM_ORIGIN } from '../source/NoyAcgProtocol';
 import {
   SEARCH_SORT_DEFAULT,
   SEARCH_SORT_VIEWS,
@@ -568,7 +570,13 @@ export struct SearchPage {
         List({ space: ThemeDims.SPACE_S }) {
           LazyForEach(this.vm.searchDataSource, (item: Comic, index: number) => {
             ListItem() {
-              ComicListItem({ comic: item, coverWidth: ThemeDims.LIST_COVER_WIDTH })
+              ComicListItem({
+                comic: item,
+                coverWidth: ThemeDims.LIST_COVER_WIDTH,
+                onItemClick: (): void => {
+                  this.openSearchItem(item);
+                }
+              })
             }
             .onAppear(() => {
               prefetchComicsAround(this.vm.searchDataSource.getDataArray(), index, 'search');
@@ -743,6 +751,25 @@ export struct SearchPage {
   private finishedIndex(): number {
     return [SEARCH_FINISHED_ALL, SEARCH_FINISHED_COMPLETED, SEARCH_FINISHED_ONGOING]
       .indexOf(this.finishedFilter);
+  }
+
+  /** 搜索结果点击分流：流媒体条目经 normalizeStreamSid 提取正整数 sid 跳 StreamDetailPage */
+  private openSearchItem(item: Comic): void {
+    const isStream: boolean = this.typeFilter === SEARCH_TYPE_STREAM ||
+      item.source === 'stream' ||
+      item.id.trim().startsWith('-') ||
+      item.cover.indexOf(NOY_STREAM_ORIGIN) >= 0;
+    if (isStream) {
+      const sid: string = normalizeStreamSid(item.id);
+      if (sid !== '') {
+        this.pageStack.pushPathByName(
+          ROUTE_STREAM_DETAIL,
+          new StreamDetailRouteParam(sid, 0, item.title, item.cover)
+        );
+        return;
+      }
+    }
+    this.pageStack.pushPathByName('ComicDetail', item.id);
   }
 
   private sortLabel(): string {

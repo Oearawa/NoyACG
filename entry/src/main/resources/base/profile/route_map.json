@@ -175,6 +175,30 @@
       "data": {
         "description": "积分商店与积分流水页（商品兑换 / 流水明细）"
       }
+    },
+    {
+      "name": "StreamDetailPage",
+      "pageSourceFile": "src/main/ets/pages/StreamDetailPage.ets",
+      "buildFunction": "StreamDetailPageBuilder",
+      "data": {
+        "description": "动画详情与选集页（简介、收藏、分集播放入口与无权限引导）"
+      }
+    },
+    {
+      "name": "StreamListPage",
+      "pageSourceFile": "src/main/ets/pages/StreamListPage.ets",
+      "buildFunction": "StreamListPageBuilder",
+      "data": {
+        "description": "动画推荐更多完整列表页（分页浏览与无权限引导）"
+      }
+    },
+    {
+      "name": "StreamPlayerPage",
+      "pageSourceFile": "src/main/ets/pages/StreamPlayerPage.ets",
+      "buildFunction": "StreamPlayerPageBuilder",
+      "data": {
+        "description": "原生流媒体播放器页面（AVPlayer + XComponent）"
+      }
     }
   ]
 }

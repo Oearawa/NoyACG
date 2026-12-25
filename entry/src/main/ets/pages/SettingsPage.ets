@@ -864,6 +864,22 @@ export struct SettingsPage {
           }
           GridItem() {
             HdsLightButton({
+              label: this.text($r('app.string.stream_tab_anime'), '动画'),
+              leadingIcon: this.settings.navShowAnime
+                ? $r('sys.symbol.checkmark') : $r('sys.symbol.play_circle'),
+              variant: this.settings.navShowAnime ? 'accentSoft' : 'neutral',
+              fullWidth: true,
+              minWidthVp: 0,
+              hPaddingVp: 10,
+              fontSizeFp: 13,
+              iconSizeVp: 12,
+              onAction: () => {
+                void this.settings.setNavShowAnime(!this.settings.navShowAnime);
+              }
+            })
+          }
+          GridItem() {
+            HdsLightButton({
               label: this.text($r('app.string.nav_community'), '社区'),
               leadingIcon: this.settings.navShowCommunity
                 ? $r('sys.symbol.checkmark') : $r('sys.symbol.message'),
@@ -895,10 +911,11 @@ export struct SettingsPage {
             })
           }
         }
-        .columnsTemplate('1fr 1fr 1fr')
+        .columnsTemplate('1fr 1fr')
         .columnsGap(8)
+        .rowsGap(8)
         .width('100%')
-        .height(34)
+        .height(76)
         .margin({ top: 10 })
 
         Text($r('app.string.settings_navbar_shelf_hint'))

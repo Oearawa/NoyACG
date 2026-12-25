@@ -2601,6 +2601,22 @@
       "value": "兑换"
     },
     {
+      "name": "store_action_redeemed",
+      "value": "已兑换"
+    },
+    {
+      "name": "store_action_sold_out",
+      "value": "已兑完"
+    },
+    {
+      "name": "store_owned_until_fmt",
+      "value": "有效期至 %s"
+    },
+    {
+      "name": "store_owned_count_fmt",
+      "value": "已拥有 %d"
+    },
+    {
       "name": "store_buy_confirm_title",
       "value": "确认兑换"
     },
@@ -2639,6 +2655,182 @@
     {
       "name": "menu_points_store_desc",
       "value": "积分流水与商品兑换"
+    },
+    {
+      "name": "stream_tab_anime",
+      "value": "动画"
+    },
+    {
+      "name": "home_section_anime",
+      "value": "动画推荐"
+    },
+    {
+      "name": "stream_detail_title",
+      "value": "动画详情"
+    },
+    {
+      "name": "stream_episodes_title",
+      "value": "选集"
+    },
+    {
+      "name": "stream_episodes_count_fmt",
+      "value": "%d 集"
+    },
+    {
+      "name": "stream_episodes_empty",
+      "value": "暂无可播放剧集"
+    },
+    {
+      "name": "stream_legacy_unsupported",
+      "value": "暂不支持旧版流媒体格式"
+    },
+    {
+      "name": "stream_open_external_failed",
+      "value": "无法拉起外部播放器"
+    },
+    {
+      "name": "stream_no_access_title",
+      "value": "需要流媒体权限"
+    },
+    {
+      "name": "stream_no_access_desc",
+      "value": "当前账号尚未开通「Noy 流媒體」观看权限（15 积分/月），前往积分商店开通后即可观看。"
+    },
+    {
+      "name": "stream_go_points_store",
+      "value": "前往积分商店"
+    },
+    {
+      "name": "stream_recheck_access",
+      "value": "重新检查"
+    },
+    {
+      "name": "stream_login_prompt",
+      "value": "请先登录 NoyAcg 账号以浏览动画"
+    },
+    {
+      "name": "stream_list_empty",
+      "value": "暂无动画内容"
+    },
+    {
+      "name": "stream_favorites_empty_title",
+      "value": "暂无收藏的动画"
+    },
+    {
+      "name": "stream_favorites_empty_msg",
+      "value": "在动画详情页点击收藏后会显示在这里"
+    },
+    {
+      "name": "stream_action_favorite",
+      "value": "收藏"
+    },
+    {
+      "name": "stream_action_favorited",
+      "value": "已收藏"
+    },
+    {
+      "name": "stream_desc_expand",
+      "value": "展开简介"
+    },
+    {
+      "name": "stream_desc_collapse",
+      "value": "收起简介"
+    },
+    {
+      "name": "player_open_external",
+      "value": "外部打开"
+    },
+    {
+      "name": "player_retry_episode",
+      "value": "重试当前集"
+    },
+    {
+      "name": "player_open_in_browser",
+      "value": "在浏览器中打开"
+    },
+    {
+      "name": "player_speed",
+      "value": "倍速"
+    },
+    {
+      "name": "player_episodes",
+      "value": "选集"
+    },
+    {
+      "name": "player_prev_episode",
+      "value": "上一集"
+    },
+    {
+      "name": "player_next_episode",
+      "value": "下一集"
+    },
+    {
+      "name": "player_play_failed",
+      "value": "视频播放失败"
+    },
+    {
+      "name": "player_no_prev_episode",
+      "value": "已经是第一集"
+    },
+    {
+      "name": "player_no_next_episode",
+      "value": "已经是最后一集"
+    },
+    {
+      "name": "stream_resume_play_fmt",
+      "value": "继续播放 · %1$s %2$s"
+    },
+    {
+      "name": "stream_restart_episode_fmt",
+      "value": "从头播放 · %s"
+    },
+    {
+      "name": "stream_start_first_episode",
+      "value": "开始播放 · %s"
+    },
+    {
+      "name": "player_locked_toast",
+      "value": "已锁定屏幕"
+    },
+    {
+      "name": "player_unlocked_toast",
+      "value": "已解锁屏幕"
+    },
+    {
+      "name": "player_long_press_2x",
+      "value": "2.0x 倍速播放中"
+    },
+    {
+      "name": "player_hud_brightness",
+      "value": "亮度"
+    },
+    {
+      "name": "player_hud_volume",
+      "value": "音量"
+    },
+    {
+      "name": "player_fullscreen",
+      "value": "全屏"
+    },
+    {
+      "name": "player_exit_fullscreen",
+      "value": "退出全屏"
+    },
+    {
+      "name": "player_auto_next_toast",
+      "value": "即将自动播放下一集"
+    },
+    {
+      "name": "player_lock",
+      "value": "锁屏"
+    },
+    {
+      "name": "player_unlock",
+      "value": "解锁"
+    },
+    {
+      "name": "player_seek_preview",
+      "value": "进度预览"
     }
   ]
 }

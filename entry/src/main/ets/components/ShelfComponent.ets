@@ -6,10 +6,14 @@
  *   分类栏 + 工具栏（检查更新 / 管理分类 / 批量管理）+ 网格列表 + 批量底部操作栏
  */
 import { Comic } from '../model/Comic';
+import { StreamItem } from '../model/HomeFeed';
 import { FavoriteClass } from '../model/FavoriteClass';
+import { ROUTE_LOGIN, ROUTE_POINTS_STORE } from '../model/ProfileMenu';
 import { ShelfViewModel } from '../viewmodel/ShelfViewModel';
+import { StreamListViewModel } from '../viewmodel/StreamListViewModel';
 import { FAVORITE_CLASS_ALL, FAVORITE_CLASS_DEFAULT } from '../source/NoyAcgProtocol';
 import { ComicCardView } from './ComicCardView';
+import { StreamPosterCard } from './StreamCards';
 import { LoadingState, EmptyState } from './StatusViews';
 import { SafeAreaManager } from '../utils/SafeAreaManager';
 import { ViewportState } from '../utils/ViewportState';
@@ -22,6 +26,8 @@ import { RatingBridge } from '../utils/RatingBridge';
 import { LocalizationManager } from '../utils/LocalizationManager';
 
 const TAG: string = 'ShelfComponent';
+/** 虚拟分类 ID：动画收藏（Phase 17B） */
+export const FAVORITE_CLASS_STREAM: number = -99;
 
 @ComponentV2
 export struct ShelfComponent {
@@ -52,6 +58,10 @@ export struct ShelfComponent {
   @Local editingClassId: string = '';
   /** 重命名输入文本 */
   @Local editingClassName: string = '';
+  /** 是否处于「动画」收藏虚拟分类 */
+  @Local private isStreamTab: boolean = false;
+  /** 动画收藏列表视图模型（Phase 17B） */
+  @Local private streamFavVm: StreamListViewModel = new StreamListViewModel('favorites');
   private readonly syncViewport = (): void => {
     const vp: ViewportState = ViewportState.getInstance();
     const targetW: number = this.containerWidth > 0 ? this.containerWidth : vp.widthVp;
@@ -284,7 +294,13 @@ export struct ShelfComponent {
               .fontColor(ThemeColors.TEXT_STRONG)
               .maxLines(1)
           }
-          Text(this.lm.getString($r('app.string.shelf_count_account'), '%d 部', this.vm.accountDisplayCount()))
+          Text(this.lm.getString(
+            $r('app.string.shelf_count_account'),
+            '%d 部',
+            this.isStreamTab
+              ? (this.streamFavVm.total > 0 ? this.streamFavVm.total : this.streamFavVm.items.length)
+              : this.vm.accountDisplayCount()
+          ))
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeColors.TEXT_SECONDARY)
@@ -298,7 +314,7 @@ export struct ShelfComponent {
 
         Blank()
 
-        if (!this.vm.accountNeedsLogin) {
+        if (!this.vm.accountNeedsLogin && !this.isStreamTab) {
           Row({ space: 6 }) {
             if (this.vm.accountList.length > 0) {
               Row({ space: 4 }) {
@@ -391,6 +407,19 @@ export struct ShelfComponent {
             ForEach(this.vm.favoriteClasses, (cls: FavoriteClass) => {
               this.ClassChip(cls.id, cls.name)
             }, (cls: FavoriteClass) => `${cls.id}:${cls.name}`)
+            Text($r('app.string.stream_tab_anime'))
+              .fontSize(12)
+              .fontWeight(this.isStreamTab ? FontWeight.Bold : FontWeight.Normal)
+              .fontColor(this.isStreamTab ? ThemeColors.BG : ThemeColors.TEXT_SECONDARY)
+              .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+              .backgroundColor(this.isStreamTab ? ThemeColors.PRIMARY : ThemeColors.SURFACE)
+              .borderRadius(14)
+              .maxLines(1)
+              .onClick(() => {
+                this.closeBatchMode();
+                this.isStreamTab = true;
+                void this.streamFavVm.ensureLoaded();
+              })
           }
           .padding({ left: 16, right: 16 })
         }
@@ -413,13 +442,14 @@ export struct ShelfComponent {
   ClassChip(id: string, label: string) {
     Text(label)
       .fontSize(12)
-      .fontWeight(this.vm.activeClassId === id ? FontWeight.Bold : FontWeight.Normal)
-      .fontColor(this.vm.activeClassId === id ? ThemeColors.BG : ThemeColors.TEXT_SECONDARY)
+      .fontWeight(!this.isStreamTab && this.vm.activeClassId === id ? FontWeight.Bold : FontWeight.Normal)
+      .fontColor(!this.isStreamTab && this.vm.activeClassId === id ? ThemeColors.BG : ThemeColors.TEXT_SECONDARY)
       .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-      .backgroundColor(this.vm.activeClassId === id ? ThemeColors.PRIMARY : ThemeColors.SURFACE)
+      .backgroundColor(!this.isStreamTab && this.vm.activeClassId === id ? ThemeColors.PRIMARY : ThemeColors.SURFACE)
       .borderRadius(14)
       .maxLines(1)
       .onClick(() => {
+        this.isStreamTab = false;
         this.closeMoveSheetIfOpen();
         this.vm.selectFavoriteClass(id);
       })
@@ -668,7 +698,9 @@ export struct ShelfComponent {
     Column({ space: 0 }) {
       this.AccountToolbar()
 
-      if (this.vm.accountLoading && this.vm.accountList.length === 0) {
+      if (this.isStreamTab) {
+        this.StreamFavoritesContent()
+      } else if (this.vm.accountLoading && this.vm.accountList.length === 0) {
         LoadingState()
       } else if (this.vm.accountNeedsLogin) {
         this.LoginPrompt()
@@ -725,12 +757,138 @@ export struct ShelfComponent {
         .width('100%')
       }
 
-      if (this.vm.isBatchMode && !this.vm.accountNeedsLogin) {
+      if (!this.isStreamTab && this.vm.isBatchMode && !this.vm.accountNeedsLogin) {
         this.BatchActionBar()
       }
     }
     .width('100%')
     .height('100%')
+  }
+
+  /** 动画收藏网格内容（Phase 17B） */
+  @Builder
+  StreamFavoritesContent() {
+    if (this.streamFavVm.isLoading && this.streamFavVm.items.length === 0) {
+      LoadingState()
+    } else if (this.streamFavVm.needsStreamAccess) {
+      Column({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.lock'))
+          .fontSize(38)
+          .fontColor([ThemeColors.PRIMARY])
+        Text($r('app.string.stream_no_access_title'))
+          .fontSize(ThemeFonts.TITLE_SECTION)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeColors.TEXT_STRONG)
+        Text($r('app.string.stream_no_access_desc'))
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.TEXT_SECONDARY)
+          .textAlign(TextAlign.Center)
+          .constraintSize({ maxWidth: 300 })
+        Row({ space: 10 }) {
+          Button($r('app.string.stream_go_points_store'))
+            .height(36)
+            .backgroundColor(ThemeColors.PRIMARY)
+            .fontColor(ThemeColors.ON_PRIMARY)
+            .onClick(() => {
+              this.pageStack.pushPathByName(ROUTE_POINTS_STORE, null);
+            })
+          Button($r('app.string.stream_recheck_access'))
+            .height(36)
+            .backgroundColor(ThemeColors.SURFACE)
+            .fontColor(ThemeColors.TEXT_STRONG)
+            .onClick(() => {
+              void this.streamFavVm.refresh(false);
+            })
+        }
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .padding(24)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+    } else if (this.streamFavVm.needsLogin) {
+      Column({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.lock'))
+          .fontSize(34)
+          .fontColor([ThemeColors.TEXT_MUTED])
+        Text($r('app.string.stream_login_prompt'))
+          .fontSize(ThemeFonts.BODY)
+          .fontColor(ThemeColors.TEXT_SECONDARY)
+        Text($r('app.string.common_go_login'))
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.PRIMARY)
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+          .borderWidth(1)
+          .borderColor(ThemeColors.PRIMARY)
+          .borderRadius(14)
+          .onClick(() => {
+            this.pageStack.pushPathByName(ROUTE_LOGIN, null);
+          })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+    } else if (this.streamFavVm.errorMessage !== '' && this.streamFavVm.items.length === 0) {
+      Column({ space: 10 }) {
+        Text(this.streamFavVm.errorMessage)
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.ERROR)
+          .textAlign(TextAlign.Center)
+          .maxLines(3)
+        Text($r('app.string.common_retry'))
+          .fontSize(ThemeFonts.BODY_SMALL)
+          .fontColor(ThemeColors.PRIMARY)
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+          .borderWidth(1)
+          .borderColor(ThemeColors.PRIMARY)
+          .borderRadius(14)
+          .onClick(() => {
+            void this.streamFavVm.refresh(false);
+          })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+      .padding(24)
+    } else if (this.streamFavVm.items.length === 0) {
+      EmptyState({
+        icon: $r('sys.symbol.play_circle'),
+        title: this.lm.getString($r('app.string.stream_favorites_empty_title'), '暂无收藏的动画'),
+        message: this.lm.getString($r('app.string.stream_favorites_empty_msg'), '在动画详情页点击收藏后会显示在这里')
+      })
+    } else {
+      Refresh({ refreshing: this.streamFavVm.isManualRefreshing!! }) {
+        Grid() {
+          ForEach(this.streamFavVm.items, (item: StreamItem) => {
+            GridItem() {
+              StreamPosterCard({
+                item: item,
+                cardWidth: 0,
+                coverHeight: this.coverHeight > 0 ? this.coverHeight : 168,
+                titleMaxLines: 2,
+                coverBgColor: ThemeColors.CARD
+              })
+            }
+          }, (item: StreamItem) => `fav_stream_${item.id}_${item.version}`)
+        }
+        .columnsTemplate(this.layout.gridColumnsTemplate)
+        .columnsGap(this.layout.gridGapVp)
+        .rowsGap(this.layout.gridGapVp)
+        .padding({ left: this.layout.pagePaddingVp, right: this.layout.pagePaddingVp, top: 4, bottom: 12 })
+        .contentEndOffset(this.navEndInset())
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .onReachEnd(() => {
+          void this.streamFavVm.loadMore();
+        })
+      }
+      .onRefreshing(() => {
+        void this.streamFavVm.refresh(true);
+      })
+      .layoutWeight(1)
+      .width('100%')
+    }
   }
 
   @Builder

@@ -17,6 +17,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import {
   POINT_RECORD_PAGE_SIZE,
   RawPointRecordItem,
+  STORE_OWNED_TIMESTAMP_THRESHOLD,
   buildBadgeToggleForm,
   buildBucketUploadHeaders,
   buildPointRecordForm,
@@ -29,7 +30,8 @@ import {
   parsePointRecords,
   parseStoreBuy,
   parseStoreList,
-  parseUserInfo
+  parseUserInfo,
+  resolveStoreItemBuyState
 } from '../main/ets/source/NoyAcgProtocol';
 import { UserRepository } from '../main/ets/api/UserRepository';
 import { UserViewModel } from '../main/ets/viewmodel/UserViewModel';
@@ -179,6 +181,61 @@ export default function userStoreAndBadgeTest(): void {
         instanceof AuthRequiredError).assertTrue();
       expect(catchSync(() => parseStoreBuy({ status: 'weird' }))
         instanceof ProtocolError).assertTrue();
+    });
+
+    it('storeListBuyAndStateResolution', 0, () => {
+      const timeMap: Record<string, number | string> = {};
+      timeMap['uid'] = 999;
+      timeMap['1'] = 1800000000; // active timestamp (> threshold)
+      timeMap['2'] = 2;          // small integer count (< threshold)
+      timeMap['3'] = 0;          // purchased via buy[]
+      timeMap['4'] = 0;          // sold out via amount=0
+      timeMap['5'] = 1800000000; // expired timestamp test (amount=0)
+      const store = parseStoreList({
+        status: 'ok',
+        len: 5,
+        buy: [3, '3', ' 4 '],
+        data: [
+          { id: 1, name: '流媒体', des: '月卡', image: '', price: 1500, amount: 10, sort: 1 },
+          { id: 2, name: '注册名额', des: '可叠加', image: '', price: 2000, amount: -1, sort: 2 },
+          { id: 3, name: '一次性徽章', des: '已购', image: '', price: 500, amount: 0, sort: 3 },
+          { id: 4, name: '限量商品', des: '已购且无库存', image: '', price: 500, amount: 0, sort: 4 },
+          { id: 5, name: '过期月卡', des: '续兑', image: '', price: 1500, amount: 0, sort: 5 },
+          { id: 6, name: '售罄商品', des: '无库存', image: '', price: 800, amount: 0, sort: 6 }
+        ],
+        time: timeMap
+      }, 1);
+
+      // buy[] 去重且兼容数字/字符串
+      expect(store.boughtIds.length).assertEqual(2);
+      expect(store.boughtIds[0]).assertEqual('3');
+      expect(store.boughtIds[1]).assertEqual('4');
+      expect(store.ownedMap['uid'] === undefined).assertTrue();
+
+      // 时效权益：大于阈值生成 YYYY-MM-DD；未到期为 active，到期后可续兑为 available
+      expect(store.items[0].ownedValue >= STORE_OWNED_TIMESTAMP_THRESHOLD).assertTrue();
+      expect(/^\d{4}-\d{2}-\d{2}$/.test(store.items[0].ownedUntilText)).assertTrue();
+      expect(resolveStoreItemBuyState(store.items[0], 1790000000)).assertEqual('active');
+      expect(resolveStoreItemBuyState(store.items[0], 1800000000)).assertEqual('available');
+
+      // 次数型小整数：不生成到期日文本，保持 available
+      expect(store.items[1].ownedValue).assertEqual(2);
+      expect(store.items[1].ownedUntilText).assertEqual('');
+      expect(resolveStoreItemBuyState(store.items[1], 1790000000)).assertEqual('available');
+
+      // 一次性已购优先级高于售罄
+      expect(store.items[2].isPurchased).assertTrue();
+      expect(resolveStoreItemBuyState(store.items[2], 1790000000)).assertEqual('purchased');
+      expect(store.items[3].isPurchased).assertTrue();
+      expect(resolveStoreItemBuyState(store.items[3], 1790000000)).assertEqual('purchased');
+
+      // 已过期且库存为 0 → sold_out；未过期 → active
+      expect(resolveStoreItemBuyState(store.items[4], 1790000000)).assertEqual('active');
+      expect(resolveStoreItemBuyState(store.items[4], 1800000000)).assertEqual('sold_out');
+
+      // 未购买、非时效有效期内、库存为 0 → sold_out
+      expect(store.items[5].isPurchased).assertFalse();
+      expect(resolveStoreItemBuyState(store.items[5], 1790000000)).assertEqual('sold_out');
     });
 
     // ==================== 协议层：图床上传安全隔离 ====================

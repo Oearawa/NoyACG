@@ -26,6 +26,14 @@ export class ProtocolError extends HttpError {
   }
 }
 
+/** 服务端返回 status=noAccess：账号未开通 Noy 流媒体权限（不得触发会话失效/登出） */
+export class StreamNoAccessError extends Error {
+  constructor(message: string = '当前账号尚未开通 Noy 流媒体权限') {
+    super(message);
+    this.name = 'StreamNoAccessError';
+  }
+}
+
 /**
  * 会话失效通知端口：生产实现是 AuthManager.notifySessionExpired，
  * 数据层只依赖这个函数签名，便于用桩验证「什么异常才会触发降级」。

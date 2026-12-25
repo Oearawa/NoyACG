@@ -23,6 +23,8 @@ export struct ComicListItem {
   @Require @Param comic: Comic;
   /** 封面宽度（vp，显式） */
   @Param coverWidth: number = LIST_COVER_WIDTH;
+  /** 可选自定义点击回调（搜索流媒体分流等场景使用） */
+  @Event onItemClick?: () => void;
   /** 全局路由栈：点击进入详情页 */
   @Consumer('pageStack') pageStack: NavPathStack = new NavPathStack();
   @Local private isPressed: boolean = false;
@@ -193,7 +195,11 @@ export struct ComicListItem {
       }
     })
     .onClick(() => {
-      this.pageStack.pushPathByName('ComicDetail', this.comic.id);
+      if (this.onItemClick !== undefined) {
+        this.onItemClick();
+      } else {
+        this.pageStack.pushPathByName('ComicDetail', this.comic.id);
+      }
     })
   }
 }

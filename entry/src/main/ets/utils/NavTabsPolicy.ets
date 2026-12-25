@@ -8,10 +8,11 @@
  * - 最少 2 项（home + profile），最多 5 项（home + latest + community + shelf + profile）。
  */
 
-export type NavTabId = 'home' | 'latest' | 'community' | 'shelf' | 'profile';
+export type NavTabId = 'home' | 'latest' | 'anime' | 'community' | 'shelf' | 'profile';
 
 export interface NavBarPrefs {
   showLatest: boolean;
+  showAnime?: boolean;
   showCommunity: boolean;
   showShelf: boolean;
 }
@@ -20,6 +21,9 @@ export function resolveVisibleNavTabs(prefs: NavBarPrefs): NavTabId[] {
   const tabs: NavTabId[] = ['home'];
   if (prefs.showLatest) {
     tabs.push('latest');
+  }
+  if (prefs.showAnime === true) {
+    tabs.push('anime');
   }
   if (prefs.showCommunity) {
     tabs.push('community');
