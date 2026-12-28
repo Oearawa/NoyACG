@@ -244,6 +244,61 @@ export default function comicDetailViewModelTest() {
       if (param !== null) {
         expect(param.comicId).assertEqual('900201');
         expect(param.chapterId).assertEqual('90008'); // groups[0] 内 sort 最小的章节
+        expect(param.startPage).assertEqual(1);
+      }
+    });
+
+    it('startReadingAlwaysStartsFromPageOneEvenWithHistory', 0, async () => {
+      store.seed(makeHistory('90008', 7, 100));
+      store.seed(makeHistory('90009', 3, 200));
+      await vm.loadDetail('900201');
+      const startParam: ComicReaderParam | null = vm.startReading();
+      expect(startParam !== null).assertTrue();
+      if (startParam !== null) {
+        expect(startParam.chapterId).assertEqual('90008');
+        expect(startParam.startPage).assertEqual(1);
+      }
+      const contParam: ComicReaderParam | null = vm.continueReading();
+      expect(contParam !== null).assertTrue();
+      if (contParam !== null) {
+        expect(contParam.chapterId).assertEqual('90009');
+        expect(contParam.startPage).assertEqual(3);
+      }
+      const c1: Chapter | null = chapterById(vm, '90008');
+      expect(c1 !== null).assertTrue();
+      if (c1 !== null) {
+        const tocParam: ComicReaderParam | null = vm.selectChapter(c1);
+        expect(tocParam !== null).assertTrue();
+        if (tocParam !== null) {
+          expect(tocParam.startPage).assertEqual(7); // 目录点章节仍续读该章节进度
+        }
+      }
+    });
+
+    it('singleBookStartReadingIgnoresSavedHistoryWhileContinueResumes', 0, async () => {
+      source.detail = parseBookDetailJson(BOOK_DETAIL_SINGLE_DERIVED, '900302');
+      const singleHistory: HistoryRecord = {
+        comicId: '900302',
+        chapterId: '0',
+        chapterTitle: '单本',
+        pageIndex: 9,
+        totalPages: 22,
+        updateTime: 500
+      };
+      store.seed(singleHistory);
+      await vm.loadDetail('900302');
+      expect(vm.hasValidHistory).assertTrue();
+      const startParam: ComicReaderParam | null = vm.startReading();
+      expect(startParam !== null).assertTrue();
+      if (startParam !== null) {
+        expect(startParam.chapterId).assertEqual('0');
+        expect(startParam.startPage).assertEqual(1);
+      }
+      const contParam: ComicReaderParam | null = vm.continueReading();
+      expect(contParam !== null).assertTrue();
+      if (contParam !== null) {
+        expect(contParam.chapterId).assertEqual('0');
+        expect(contParam.startPage).assertEqual(9);
       }
     });
 

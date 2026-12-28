@@ -344,7 +344,7 @@ export struct DetailHeader {
       }
 
       Row({ space: 10 }) {
-        Button(this.detail.isSingleBook
+        Button(this.detail.isSingleBook && !this.vm.hasValidHistory
           ? $r('app.string.detail_start_reading')
           : $r('app.string.detail_read_from_start'))
           .backgroundColor(ThemeColors.PRIMARY)

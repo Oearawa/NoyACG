@@ -793,7 +793,11 @@ export struct CommunityComponent {
           if (!shouldOpenImageOnTap(isSpoiler, isRevealed)) {
             this.unlockSpoiler(post.id, imgIdx);
           } else {
-            CommunityViewerController.getInstance().open(imgUrl);
+            const allUrls: string[] = resolvePostImageUrls(post);
+            const spoilerLocked: boolean[] = allUrls.map((_u: string, i: number): boolean =>
+              this.isSpoilerTagged(post, i) && !this.isSpoilerRevealed(post, i)
+            );
+            CommunityViewerController.getInstance().openGallery(allUrls, imgIdx, spoilerLocked);
           }
         })
       }, (imgUrl: string, imgIdx: number): string => `${post.id}_${imgIdx}_${imgUrl}`)

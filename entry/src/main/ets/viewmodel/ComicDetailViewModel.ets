@@ -508,7 +508,7 @@ export class ComicDetailViewModel {
     );
   }
 
-  /** 开始阅读：优先第一章；单本(Mode=0)用首方约定的 cid='0' */
+  /** 从头阅读 / 开始阅读：始终从第 1 章（单本 cid='0'）第 1 页开始，不复用上次进度 */
   startReading(): ComicReaderParam | null {
     const detail: ComicDetail | null = this.detail;
     if (detail === null || detail.id === '') {
@@ -516,18 +516,31 @@ export class ComicDetailViewModel {
     }
     if (detail.isSingleBook) {
       this.selectedChapterId = '0';
+      Logger.info(TAG, `从头阅读(单本) bid=${detail.id} cid=0 startPage=1`);
       return new ComicReaderParam(
         detail.id,
         '0',
         detail.title,
-        this.pageOf('0'),
+        1,
         this.buildReaderChapters(detail)
       );
     }
     if (!detail.hasChapters) {
       return null;
     }
-    return this.selectChapter(detail.chapters[0]);
+    const firstChapter: Chapter = detail.chapters[0];
+    if (firstChapter.id === '') {
+      return null;
+    }
+    this.selectedChapterId = firstChapter.id;
+    Logger.info(TAG, `从头阅读 bid=${detail.id} cid=${firstChapter.id} startPage=1`);
+    return new ComicReaderParam(
+      detail.id,
+      firstChapter.id,
+      firstChapter.title,
+      1,
+      this.buildReaderChapters(detail)
+    );
   }
 
   /** 继续阅读：仅在历史记录仍有效时返回参数 */

@@ -505,9 +505,18 @@ struct Index {
           CheckInModal()
         }
 
-        if (this.viewerCtrl.imageUrl !== '') {
+        if (this.viewerCtrl.isOpen()) {
           CommunityImageViewer({
+            imageUrls: this.viewerCtrl.imageUrls,
+            initialIndex: this.viewerCtrl.currentIndex,
+            spoilerLockedFlags: this.viewerCtrl.spoilerLockedFlags,
             imageUrl: this.viewerCtrl.imageUrl,
+            onIndexChange: (index: number): void => {
+              this.viewerCtrl.setCurrentIndex(index);
+            },
+            onUnlockSpoiler: (index: number): void => {
+              this.viewerCtrl.unlockSpoilerAt(index);
+            },
             onClose: (): void => {
               this.viewerCtrl.close();
             }
